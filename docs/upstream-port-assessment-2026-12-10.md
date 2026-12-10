@@ -27,6 +27,14 @@ Several core files have been substantially reworked:
 
 The current upstream no longer contains `launcher/src/account/ely.rs` or `launcher/src/account/ely/oauth.rs`. Those are Elyhorizon-specific modules and need to be adapted to the current account architecture rather than copied blindly.
 
+## Verified account compatibility findings
+
+- Upstream `launcher/src/account.rs` still models Microsoft sign-in and the Microsoft ownership gate. It does not expose an Ely.by provider module.
+- Upstream `crates/horizon-client-render/src/auth.rs` parses the short-lived game session as a Microsoft (`msa`) session and rejects a different explicit `user_type`. Ely.by must therefore continue through its own Yggdrasil/authlib-injector path; it must not be disguised as an MSA session.
+- The fork's Ely.by provider code relies on extra account-secret state (including provider type and OAuth-vs-Yggdrasil mode) and on provider-specific refresh/invalidate behavior. Upstream's current `Secrets` model does not have those fields. The provider cannot be enabled by adding only `pub mod ely;`.
+- The fork's Ely.by UI is a launcher-binary module (`ely_page.rs`) and relies on sign-in states and account helpers that are not all part of the upstream public API. UI porting must follow the upstream account sheet and launch flow, not just copy the old module declaration.
+- Upstream's skin resolver now owns texture URI discovery, memoization, and downloading. The old Ely.by URL acceptance and texture parsing need to be integrated at that boundary and tested against the new resolver.
+
 ## Elyhorizon functionality to preserve
 
 - Ely.by browser OAuth with PKCE and loopback callback.
