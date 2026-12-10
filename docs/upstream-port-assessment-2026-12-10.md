@@ -67,3 +67,22 @@ The current upstream no longer contains `launcher/src/account/ely.rs` or `launch
 
 - Elyhorizon: https://github.com/kkerneldev/Elyhorizon/tree/faf034f0b769d1967316fb52a381799413618c6a
 - Horizon: https://github.com/horizon-rust/horizon/tree/6e51d0376a684b3b24d0e4e933ef45720230c31a
+
+
+## Reassessment against the supplied Horizon source archive
+
+The user supplied `horizon-main.zip` (13,880 archive entries). Its README identifies Minecraft 26.3 and the GitLab-hosted Horizon project. The archive contains no `.git` directory or embedded commit SHA, so the exact upstream commit represented by this snapshot cannot be proven from the ZIP alone. The archive's root is `horizon-main/`.
+
+The current snapshot confirms the account architecture has moved further than the earlier GitHub-era comparison:
+
+- `launcher/src/account.rs` is now a single large account module (about 111 KB); `launcher/src/account/ely.rs` and `launcher/src/ely_page.rs` do not exist.
+- `launcher/src/account/session.rs` contains the one-time game-session handoff and Microsoft account flow. The account UI and sign-in lifecycle must be mapped inside the current `account.rs` / launcher UI structure.
+- `crates/horizon-client-render/src/auth.rs` accepts a session file with the Microsoft `msa` user type; it does not currently accept `elyby`.
+- The current game auth layer calls the Minecraft services discovery/session endpoints. The fork's Ely.by-specific Yggdrasil endpoints and provider-specific behavior are absent from this snapshot.
+- The README and LICENSE explicitly identify the current original Horizon work as GNU LGPL-3.0-or-later; pre-move code remains MIT and dependencies retain their own licenses. Any port must preserve those distinctions and third-party notices.
+
+This archive is therefore useful as the current source baseline, but not as a Git revision identifier. Before claiming a completed upstream sync, obtain the corresponding GitLab commit SHA or compare the archive's file contents against a pinned GitLab commit.
+
+### Implementation status after archive inspection
+
+No Rust source files have yet been changed on the work branch. The branch still contains assessment/design documentation only. No build, tests, installer, or release artifact has been produced. The next code task is a deliberate provider integration across the current account model, account UI, session handoff, game authentication, skin resolver, and Java launch path; changing only the session parser would be incomplete and could break multiplayer authentication.
