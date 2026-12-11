@@ -44,4 +44,6 @@ The fork's `launcher/src/account/ely.rs` implements Ely.by Yggdrasil authenticat
 
 ## Current implementation status
 
-This document records verified compatibility requirements; it is not a claim that the provider has been ported. The current branch still contains only the upstream-port assessment documents and no working source-code integration. A successful port requires a complete Rust checkout and compilation/test execution; no build or runtime verification has been performed through the GitHub file-editing connection alone.
+A local stage-two source patch has been prepared against the supplied Horizon archive. It now covers the browser OAuth/PKCE flow, provider-specific token refresh and identity checks, secret-store persistence, the account UI, the Java authlib-injector launch argument, session-file provider type, Ely.by game-session joins, and the download path for a selected Ely.by account. The shared client patch handles the `elyby` session type and avoids Microsoft-only social/report calls for those sessions.
+
+The patch is available as a local artifact and has been verified to apply cleanly to a fresh extraction of the supplied archive. It has **not** been committed as source code to this GitHub branch. No Rust build, unit tests, OAuth preflight, or game launch has been verified because the current environment has no Rust toolchain. A release also needs a registered public Ely.by Desktop OAuth application ID supplied as `HORIZON_ELY_CLIENT_ID`.
