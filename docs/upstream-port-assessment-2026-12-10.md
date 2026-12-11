@@ -71,7 +71,7 @@ The current upstream no longer contains `launcher/src/account/ely.rs` or `launch
 
 ## Reassessment against the supplied Horizon source archive
 
-The user supplied `horizon-main.zip` (13,880 archive entries). Its README identifies Minecraft 26.3 and the GitLab-hosted Horizon project. The archive contains no `.git` directory or embedded commit SHA, so the exact upstream commit represented by this snapshot cannot be proven from the ZIP alone. The archive's root is `horizon-main/`.
+The user supplied `horizon-main.zip` (13,880 archive entries). Its ZIP archive comment identifies the exact upstream commit as `6e51d0376a684b3b24d0e4e933ef45720230c31a`; its root is `horizon-main/`. The README identifies Minecraft 26.3 and the GitLab-hosted Horizon project.
 
 The current snapshot confirms the account architecture has moved further than the earlier GitHub-era comparison:
 
@@ -85,4 +85,6 @@ This archive is therefore useful as the current source baseline, but not as a Gi
 
 ### Implementation status after archive inspection
 
-No Rust source files have yet been changed on the work branch. The branch still contains assessment/design documentation only. No build, tests, installer, or release artifact has been produced. The next code task is a deliberate provider integration across the current account model, account UI, session handoff, game authentication, skin resolver, and Java launch path; changing only the session parser would be incomplete and could break multiplayer authentication.
+A local, reviewable first-stage patch has now been prepared against the supplied `6e51d0376a684b3b24d0e4e933ef45720230c31a` source snapshot. It changes five files in `crates/horizon-client-render`: provider-aware session parsing (`msa` versus `elyby`), Ely.by's `/session/join` endpoint, Ely.by profile texture retrieval with an HTTPS host allowlist, and guards around Microsoft-only social, chat-key, and abuse-report services. Four focused provider/texture tests were added. The patch passes `git apply --check` against a fresh extraction of the supplied archive and `git diff --check` locally.
+
+The patch is not yet committed to the GitHub work branch, and it is only the game-client side of the integration. The current launcher still lacks Ely.by account creation/refresh, UI wiring, provider-aware secret persistence, and Java authlib-injector launch arguments. No Rust build or tests were run because this environment has no `cargo`/`rustc` toolchain. No installer or release artifact has been produced. Do not treat this partial patch as a completed Elyhorizon update.
