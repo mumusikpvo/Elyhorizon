@@ -1,7 +1,5 @@
 name: Elyhorizon release
 
-# Supported release platforms: Windows x64 and Linux x86_64.
-
 on:
   push:
     tags: ['elyhorizon-v*']
@@ -304,8 +302,116 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: x64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: '2'
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
+      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+      HORIZON_TELEMETRY_URL: 'off'
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
+      HORIZON_NO_AUDIO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Version and isolated test homes
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version=$INPUT_VERSION
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then version=${GITHUB_REF_NAME#elyhorizon-v}; fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { echo '::error::Invalid release version'; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_VERSION=$version" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_TAG=elyhorizon-v$version" >> "$GITHUB_ENV"
+          echo "HORIZON_VERSION=$version" >> "$GITHUB_ENV"
+          scratch=$(mktemp -d)
+          for key in HORIZON_HOME HORIZON_LAUNCHER_HOME XDG_DATA_HOME XDG_CONFIG_HOME HORIZON_LAUNCHER_TRASH HORIZON_LAUNCHER_CLIPBOARD HORIZON_LAUNCHER_DESKTOP; do
+            mkdir -p "$scratch/$key"
+            echo "$key=$scratch/$key" >> "$GITHUB_ENV"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test offline release validators
+        run: python -m unittest tests.test_ely_oauth_release tests.test_launcher_package
+      - name: Require a valid public Ely.by Desktop registration
+        run: python tools/check_ely_oauth.py
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            launcher -> target
+          shared-key: elyhorizon-macos-${{ matrix.arch }}
+      - name: Test and build launcher with runtime Metal shaders
+        run: |
+          cargo test --manifest-path launcher/Cargo.toml --release --locked --features gpui_platform/runtime_shaders --lib --bins
+          cargo build --manifest-path launcher/Cargo.toml --release --locked --features gpui_platform/runtime_shaders --bin horizon-launcher
+          cargo build --release --locked -p horizon-client --bin horizon-client
+      - name: Require system-only dynamic libraries
+        run: |
+          for binary in launcher/target/release/horizon-launcher target/release/horizon-client; do
+            others=$(otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' || true)
+            [[ -z "$others" ]] || { echo "::error::$binary links non-system libraries: $others"; exit 1; }
+          done
+      - name: Package Elyhorizon app, ZIP and DMG
+        run: bash packaging/macos/elyhorizon.sh launcher/target/release/horizon-launcher target/release/horizon-client "$VERSION" dist '${{ matrix.arch }}'
+      - name: Verify mounted installer and embedded authentication
+        run: |
+          set -euo pipefail
+          base="Elyhorizon-$VERSION-macos-${{ matrix.arch }}"
+          extracted=$(mktemp -d)
+          ditto -x -k "dist/$base.zip" "$extracted"
+          codesign --verify --deep --strict "$extracted/Elyhorizon.app"
+          mountpoint=$(mktemp -d)
+          hdiutil attach "dist/$base.dmg" -mountpoint "$mountpoint" -nobrowse -readonly
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          installed=$(mktemp -d)
+          ditto "$mountpoint/Elyhorizon.app" "$installed/Elyhorizon.app"
+          codesign --verify --deep --strict "$installed/Elyhorizon.app"
+          for binary in horizon-launcher horizon-client; do
+            cmp "$extracted/Elyhorizon.app/Contents/MacOS/$binary" "$installed/Elyhorizon.app/Contents/MacOS/$binary"
+          done
+          expected="$HORIZON_ELY_CLIENT_ID"
+          unset HORIZON_ELY_CLIENT_ID HORIZON_ELY_CLIENT_SECRET HORIZON_ELY_REDIRECT_URI
+          export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
+          "$installed/Elyhorizon.app/Contents/MacOS/horizon-launcher" --json account ely-status > macos-auth.json
+          jq -e --arg id "$expected" '.client_id == $id and .bundled_client_id == $id and .flow == "authorization_code_pkce" and .client_secret_required == false' macos-auth.json
+          "$installed/Elyhorizon.app/Contents/MacOS/horizon-client" --help > /dev/null
+          python tools/check_launcher_package.py --launcher "$installed/Elyhorizon.app/Contents/MacOS/horizon-launcher" --client "$installed/Elyhorizon.app/Contents/MacOS/horizon-client" --client-id "$expected"
+      - name: Checksum macOS release files
+        run: |
+          cd dist
+          shasum -a 256 *.zip *.dmg > SHA256SUMS-macos-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elyhorizon-macos-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/SHA256SUMS-macos-*
+          if-no-files-found: error
+          retention-days: 14
+
   release:
-    needs: [build, linux]
+    needs: [build, linux, macos]
     if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -361,6 +467,8 @@ jobs:
           A portable ZIP is also available; extract it and keep both executables together.
           Linux x86_64: download the AppImage, make it executable, and run it.
           A tar.gz containing the launcher and matching client is also available.
+          macOS: choose arm64 for Apple Silicon or x64 for Intel; open the DMG and drag Elyhorizon into Applications.
+          Mac apps are ad hoc signed, not Apple-notarized; macOS may require explicit approval to open them.
 
           Includes the matching Horizon client with Ely.by account and skin support.
           Browser sign-in uses public Desktop OAuth with S256 PKCE; no client secret is included or required.
