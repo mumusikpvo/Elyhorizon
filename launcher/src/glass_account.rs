@@ -41,7 +41,14 @@ impl Launcher {
             Some(a) => (
                 Some(a.uuid.clone()),
                 a.name.clone(),
-                (Tone::Live, tr("Microsoft account · online servers too")),
+                (
+                    Tone::Live,
+                    if a.is_ely() {
+                        tr("Ely.by account · online servers")
+                    } else {
+                        tr("Microsoft account · online servers too")
+                    },
+                ),
             ),
             None => (
                 None,
