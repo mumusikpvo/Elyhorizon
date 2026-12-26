@@ -139,6 +139,7 @@ fn decode(value: &Value, client: &str) -> Result<(Account, Secrets), String> {
             minecraft_expires_at: now() + 7200,
             xuid: None,
             owns: false,
+        owns_checked_at: 0,
             ely: true,
         },
     ))
