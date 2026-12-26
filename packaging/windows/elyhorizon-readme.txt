@@ -1,6 +1,6 @@
-Elyhorizon for Windows x64
+ElyHorizon for Windows x64
 
-Use the Elyhorizon setup EXE to install the launcher and matching game together.
+Use the ElyHorizon setup EXE to install the launcher and matching game together.
 For the portable ZIP, extract the entire archive and keep horizon-launcher.exe
 and horizon-client.exe in the same folder. Start horizon-launcher.exe and select your Ely.by account.
 The bundled Horizon client is used for builds with matching Minecraft data pins.
