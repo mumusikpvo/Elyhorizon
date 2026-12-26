@@ -6366,6 +6366,23 @@ mod tests {
         assert!(asked.lock().unwrap().is_empty());
         assert!(!dir.exists());
 
+        // Ely.by authenticates the player but never proves Mojang ownership.
+        let ely_account = account::Account {
+            uuid: "ely:ffc8fdc95824509e8a57c99b940fb996".into(),
+            name: "ElyPlayer".into(),
+            skin: None,
+            cape: None,
+        };
+        let ely_secrets: account::Secrets = serde_json::from_str(
+            r#"{"ely":true,"refresh_token":"r","minecraft_token":"t","minecraft_expires_at":9999999999,"owns":false}"#,
+        ).unwrap();
+        let ely_pass = Ok(account::Launch {
+            session: Some((ely_account, ely_secrets)),
+            ..Default::default()
+        });
+        assert!(download_for(&pins, &dir, ely_pass, true, &fetch, &cancel, &log).is_err());
+        assert!(asked.lock().unwrap().is_empty(), "Ely.by never authorizes Mojang downloads");
+
         // An owner: Mojang is asked (and the download fails here, without network).
         let owner = account::Account {
             uuid: "069a79f444e94726a5befca90e38aaf5".into(),
