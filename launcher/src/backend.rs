@@ -6352,7 +6352,7 @@ mod tests {
              MultiMC, the Modrinth App, ATLauncher, GDLauncher or Dawn Client, then prepare again.\
              \n  • Or choose the folder where your launcher keeps Minecraft 26.3 (Minecraft \
              folder › Choose… in the launcher, --minecraft on the command line).\
-             \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition  \
+             \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition \
              to download 26.3 from Mojang."
         );
         let no_owner = || Ok(account::Launch::default());
