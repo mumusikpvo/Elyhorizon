@@ -1991,6 +1991,22 @@ mod tests {
     }
 
     #[test]
+    fn elyby_texture_hosts_are_accepted_only_by_the_ely_allowlist() {
+        let textures = super::Textures {
+            skin: Some("https://textures.ely.by/skin/player.png".into()),
+            slim: false,
+            cape: None,
+            elytra: None,
+            signed: false,
+        };
+        let value = super::pack(&textures);
+        let ely = super::unpack(&value, super::Signature::Unsigned, super::ely_texture_uris());
+        assert_eq!(ely, textures);
+        let microsoft = super::unpack(&value, super::Signature::Unsigned, &super::TEXTURE_URIS.map(str::to_owned));
+        assert_eq!(microsoft.skin, None);
+    }
+
+    #[test]
     fn an_invalid_name_is_answered_without_being_cached() {
         let mut resolver = super::Resolver::new();
         let key = super::NameOrId::Name("not a name!".into());
