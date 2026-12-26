@@ -444,10 +444,7 @@ fn oauth_send(
     let result = match body {
         Some(Body::Form(fields)) => request.send_form(&fields),
         Some(Body::Json(value)) => request.send_json(value),
-        None => {
-            let endpoint = request.url().to_owned();
-            request.call()
-        }
+        None => request.call(),
     };
     let response = match result {
         Ok(response) | Err(ureq::Error::Status(_, response)) => response,
