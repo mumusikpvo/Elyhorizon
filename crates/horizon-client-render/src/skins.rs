@@ -142,10 +142,6 @@ pub const ELY_TEXTURE_URIS: [&str; 8] = [
     "http://textures.minecraft.net/texture/{textureId}",
 ];
 
-pub fn texture_uris() -> &'static [&'static str] {
-    if crate::auth::using_ely() { &ELY_TEXTURE_URIS } else { &TEXTURE_URIS }
-}
-
 /// `MinecraftServicesDiscoveryService`'s valid texture URIs: the discovery
 /// document's `profiles` / `getTexture` `validUris`, which
 /// `MinecraftServicesSessionService.isAllowedTextureDomain` checks texture URLs
@@ -156,6 +152,9 @@ pub fn texture_uris() -> &'static [&'static str] {
 pub fn texture_uris() -> &'static [String] {
     static URIS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     URIS.get_or_init(|| {
+        if crate::auth::using_ely() {
+            return ELY_TEXTURE_URIS.iter().map(|uri| (*uri).to_owned()).collect();
+        }
         crate::auth::discovery_overridden()
             .then(|| crate::auth::discovery().ok())
             .flatten()
