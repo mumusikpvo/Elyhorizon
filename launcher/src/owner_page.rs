@@ -47,6 +47,7 @@ impl Launcher {
         let state = match &self.sign_in_state {
             _ if sign_in_preview() => Shown::Code("https://www.microsoft.com/link", "K7Q-4MXR"),
             _ if !configured => Shown::Error(tr(account::NOT_CONFIGURED)),
+            Some(SignInState::Browser(_)) => Shown::Starting("Waiting for Ely.by…"),
             Some(SignInState::Starting) => Shown::Starting("Asking Microsoft…"),
             Some(SignInState::Working(phase)) => Shown::Starting(phase.label()),
             Some(SignInState::Code(code)) => Shown::Code(&code.verification_uri, &code.user_code),
@@ -234,6 +235,14 @@ impl Launcher {
             .gap(px(10.))
             .mt(px(14.))
             .children(main)
+            .child(
+                shell::action("owner-ely-sign-in", shell::Action::Quiet, &t)
+                    .child(shell::label(tr("Sign in with Ely.by")))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.start_ely_sign_in();
+                        cx.notify();
+                    })),
+            )
             .child(
                 shell::action("owner-later", shell::Action::Quiet, &t)
                     .child(shell::label(tr("Not now").to_string()))
@@ -511,6 +520,15 @@ impl Launcher {
                 .gap(px(8.))
                 .mt(px(24.))
                 .children(main)
+                .child(
+                    ui::button("owner-ely-sign-in".into(), tr("Sign in with Ely.by").into(), Kind::Ghost, &t)
+                        .h(px(44.))
+                        .px(px(16.))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.start_ely_sign_in();
+                            cx.notify();
+                        })),
+                )
                 .child(later),
         );
         if matches!(state, Shown::Code(..)) {
