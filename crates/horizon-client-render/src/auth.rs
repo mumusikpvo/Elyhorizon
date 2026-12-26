@@ -726,7 +726,9 @@ pub fn own_textures(session: &AuthSession) -> Option<crate::skins::Textures> {
     if session.ely {
         let body = agent().get(&format!("https://authserver.ely.by/session/profile/{:032x}", session.uuid)).call().ok()?.into_string().ok()?;
         let profile: serde_json::Value = serde_json::from_str(&body).ok()?;
-        let value = profile.pointer("/properties/0/value").and_then(|v| v.as_str())?;
+        let value = profile.get("properties")?.as_array()?.iter()
+            .find(|property| property.get("name").and_then(|v| v.as_str()) == Some("textures"))?
+            .get("value")?.as_str()?;
         return Some(crate::skins::unpack(value, crate::skins::Signature::Unsigned, &crate::skins::ELY_TEXTURE_URIS));
     }
     let response = agent()
