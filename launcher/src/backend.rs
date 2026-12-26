@@ -6361,6 +6361,32 @@ mod tests {
         }
         assert!(asked.lock().unwrap().is_empty());
         assert!(!dir.exists());
+
+        // A freshly checked Ely.by session can fetch public game files, but a session used
+        // offline cannot authorize a download.
+        let ely_account = account::Account {
+            uuid: "ely:ffc8fdc95824509e8a57c99b940fb996".into(),
+            name: "ElyPlayer".into(),
+            skin: None,
+            cape: None,
+        };
+        let ely_secrets: account::Secrets = serde_json::from_str(
+            r#"{"ely":true,"refresh_token":"r","minecraft_token":"t","minecraft_expires_at":9999999999,"owns":false}"#,
+        ).unwrap();
+        let fresh_ely = Ok(account::Launch {
+            session: Some((ely_account.clone(), ely_secrets.clone())),
+            ..Default::default()
+        });
+        assert!(download_for(&pins, &dir, fresh_ely, true, &fetch, &cancel, &log).is_err());
+        assert!(!asked.lock().unwrap().is_empty(), "fresh Ely.by authorization reaches Mojang");
+        asked.lock().unwrap().clear();
+        let offline_ely = Ok(account::Launch {
+            session: Some((ely_account, ely_secrets)),
+            offline: Some("Ely.by is unavailable".into()),
+            ..Default::default()
+        });
+        assert!(download_for(&pins, &dir, offline_ely, true, &fetch, &cancel, &log).is_err());
+        assert!(asked.lock().unwrap().is_empty(), "offline sessions never authorize downloads");
         // A Microsoft owner: Mojang is asked (and the download fails here, without network).
         let owner = account::Account {
             uuid: "069a79f444e94726a5befca90e38aaf5".into(),
