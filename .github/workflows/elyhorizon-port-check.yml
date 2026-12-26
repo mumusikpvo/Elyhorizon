@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   game-auth:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +27,8 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Install Linux build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev libssl-dev pkg-config
       - name: Test launcher account flows (Microsoft and Ely.by)
         run: cargo test --manifest-path launcher/Cargo.toml --locked --lib --bins
       - name: Test game authentication and texture handling
