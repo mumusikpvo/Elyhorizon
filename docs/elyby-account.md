@@ -71,11 +71,12 @@ perform that check with their registered Desktop ID and a real test account.
 ## Automatic installation and file sources
 
 Ely.by authenticates the player identity and supplies the session and skin
-for compatible multiplayer servers. The current upstream owner gate still
-requires a Microsoft account that owns Minecraft: Java Edition to authorize
-automatic installation or downloading of missing Minecraft files. Ely.by
-sign-in alone does not grant a Minecraft licence and is not treated as a
-Microsoft ownership answer.
+for compatible multiplayer servers. A fresh successful Ely.by sign-in can
+authorize the launcher to fetch missing game files from the official Minecraft
+URLs. A remembered/offline Ely.by session is enough to play an installed game,
+but it never authorizes a new download. This is a provider authentication
+decision, not a claim that the Ely.by account owns a Microsoft Minecraft
+licence.
 
 Minecraft files come from the official URLs in the version manifest; Java
 comes from the configured official runtime sources. The publicly documented
@@ -92,9 +93,8 @@ authenticate an Ely.by account.
 
 Imported Minecraft: Java Edition instances still use the separately verified
 authlib-injector 1.2.8 Java agent, and the launcher adds it only when an Ely.by
-account is selected. As with the Rust client, the Java instance must already
-have its game files installed unless a Microsoft account that owns Java Edition
-is available to authorize the download.
+account is selected. A fresh Ely.by sign-in can also authorize the download of
+missing files from the official Minecraft manifest; an offline token cannot.
 
 To build and publish the Windows launcher and matching client from your fork,
 use the [Elyhorizon GitHub Actions release workflow](elyhorizon-releases.md).
