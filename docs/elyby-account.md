@@ -19,7 +19,7 @@ callbacks do not add or select an account. Microsoft sign-in is unchanged.
    it into a public client. Create a Desktop registration instead.
 3. In your GitHub repository, open **Settings → Secrets and variables → Actions → Variables**.
    Add `HORIZON_ELY_CLIENT_ID` with that public Desktop ID.
-4. Run the Elyhorizon release workflow. It validates the live registration before
+4. Run the ElyHorizon release workflow. It validates the live registration before
    building, compiles the public ID into the launcher and tests the installed EXE
    after removing the build environment and using an empty launcher home.
 
@@ -97,7 +97,7 @@ account is selected. A fresh Ely.by sign-in can also authorize the download of
 missing files from the official Minecraft manifest; an offline token cannot.
 
 To build and publish the Windows launcher and matching client from your fork,
-use the [Elyhorizon GitHub Actions release workflow](elyhorizon-releases.md).
+use the [ElyHorizon GitHub Actions release workflow](elyhorizon-releases.md).
 
 ## Accounts, servers and CLI
 
@@ -136,7 +136,7 @@ Actions Variable `HORIZON_ELY_CLIENT_ID`. On 2026-11-08 the provider rejected th
 with HTTP 401 `invalid_client`; this is distinct from the older spelling used in the historical
 verification above. No fallback to another application's ID or secret is performed.
 
-A callback now receives **Login successful! Returning to Elyhorizon...** only after token exchange,
+A callback now receives **Login successful! Returning to ElyHorizon...** only after token exchange,
 profile validation, expected-account checks and account persistence succeed. The GUI restores its
 existing window once for the completed Ely login. Windows uses `ShowWindowAsync`,
 `SetForegroundWindow` and taskbar attention without input simulation; macOS/Linux use the window
