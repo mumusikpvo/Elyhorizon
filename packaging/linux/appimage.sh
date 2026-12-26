@@ -21,10 +21,10 @@ out=$(mkdir -p "$3" && cd "$3" && pwd)
 name=horizon-launcher-linux-x86_64.AppImage
 client=${4:-}
 if [[ -n "$client" ]]; then
-  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]] || { echo 'error: invalid Elyhorizon version' >&2; exit 1; }
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]] || { echo 'error: invalid ElyHorizon version' >&2; exit 1; }
   client=$(cd "$(dirname "$client")" && pwd)/$(basename "$client")
   [[ -f "$client" ]] || { echo 'error: matching Horizon client is missing' >&2; exit 1; }
-  name=Elyhorizon-$version-linux-x86_64.AppImage
+  name=ElyHorizon-$version-linux-x86_64.AppImage
 fi
 
 work=$(mktemp -d)
@@ -47,7 +47,7 @@ fi
 cp "$here/horizon-launcher.desktop" "$appdir/horizon-launcher.desktop"
 cp "$here/horizon-launcher.desktop" "$appdir/usr/share/applications/horizon-launcher.desktop"
 if [[ -n "$client" ]]; then
-  sed -i 's/^Name=Horizon$/Name=Elyhorizon/' "$appdir/horizon-launcher.desktop" "$appdir/usr/share/applications/horizon-launcher.desktop"
+  sed -i 's/^Name=Horizon$/Name=ElyHorizon/' "$appdir/horizon-launcher.desktop" "$appdir/usr/share/applications/horizon-launcher.desktop"
 fi
 cp -R "$here/../icons/hicolor/." "$appdir/usr/share/icons/hicolor/"
 cp "$here/../icons/hicolor/512x512/apps/horizon.png" "$appdir/horizon.png"
