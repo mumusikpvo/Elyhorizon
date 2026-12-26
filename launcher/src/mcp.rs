@@ -302,7 +302,7 @@ impl Session {
                 let deadline = std::time::Instant::now() + Duration::from_secs(30);
                 let state = loop {
                     match sign_in.state() {
-                        SignInState::Starting if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+                        SignInState::Starting | SignInState::ElyStarting if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
                         state => break state,
                     }
                 };
