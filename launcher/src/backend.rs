@@ -2566,7 +2566,7 @@ fn download_for_owner(
     let mut accounts = account::Accounts::load();
     // Any account that owns the game may download it, not only the one that plays; a kept
     // trusted answer lets Play start but does not authorize a download, so ask afresh.
-    let pass = account::launch_fresh(
+    let pass = account::launch_for_download(
         &account::Endpoints::live(),
         account::client_id().as_deref(),
         account::store(),
@@ -2575,7 +2575,7 @@ fn download_for_owner(
     if let Err(e) = accounts.save_renewed() {
         log(format!("Horizon: the accounts are not saved: {e}"));
     }
-    let verified = matches!(pass, Ok(account::Launch { owner: Some(_), .. }));
+    let verified = pass.as_ref().is_ok_and(|pass| pass.download_name().is_some());
     let signed_in = !accounts.accounts.is_empty();
     match download_for(pins, dir, pass, signed_in, fetch, cancel, log) {
         Ok(()) => OwnerDownload::Ok,
