@@ -3037,6 +3037,9 @@ pub fn launch_for_download(
     store: &dyn SecretStore,
     accounts: &mut Accounts,
 ) -> Result<Launch, NoOwner> {
+    if accounts.selected().is_none() {
+        accounts.selected = accounts.accounts.first().map(|a| a.uuid.clone());
+    }
     if accounts.selected().is_some_and(Account::is_ely) {
         launch_for_game(ep, client_id, store, accounts)
     } else {
