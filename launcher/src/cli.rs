@@ -125,6 +125,8 @@ enum AccountCmd {
     List,
     /// Show the public Ely.by Desktop OAuth configuration (no secrets or user tokens)
     ElyStatus,
+    /// Configure a public Ely.by client ID from JSON on stdin; client_secret is refused
+    ElyConfigure,
     /// Sign in with an Ely.by account in the system browser (PKCE)
     ElySignIn,
     /// Sign in with a Microsoft account in your browser (device code). Play needs one that owns
@@ -2233,6 +2235,14 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
             .ok_or_else(|| format!("No signed-in account {who}. See `horizon-launcher account`."))
     };
     match action {
+        AccountCmd::ElyConfigure => {
+            use std::io::Read;
+            let mut input = String::new();
+            std::io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
+            let message = account::ely::oauth::configure(&input)?;
+            if as_json { json(serde_json::json!({ "configured": true, "message": message })); }
+            else { println!("{message}"); }
+        }
         AccountCmd::ElyStatus => {
             let status = account::ely::oauth::status()?;
             if as_json {
