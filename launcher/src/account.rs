@@ -3265,8 +3265,8 @@ pub fn launch_for_game(
         accounts.selected = accounts.accounts.first().map(|a| a.uuid.clone());
     }
     // Ely.by accounts authenticate with their own Yggdrasil session and do not claim
-    // Microsoft game ownership. They can play an already-installed game, but never
-    // authorize downloading Mojang game files.
+    // Microsoft ownership. A fresh refresh is also used by launch_for_download; an
+    // offline Ely token is sufficient only for an already-installed game.
     if let Some(account) = accounts.selected().filter(|a| a.is_ely()).cloned() {
         let _operation = session::lock(store).map_err(|keyring| NoOwner { keyring: Some(keyring) })?;
         let secrets = secrets_in(store, &account.uuid)
