@@ -185,6 +185,34 @@ impl Launcher {
                     .child(note),
             )
             .children(button)
+            .when(idle, |d| {
+                d.child(
+                    keyboard(
+                        div()
+                            .id("glass-ely-sign-in")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(44.))
+                            .w_full()
+                            .mt(px(10.))
+                            .rounded(px(radius::ROW))
+                            .bg(white(0.07))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(white(0.11)))
+                            .font_family(horizon_theme::glass::FONT)
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(white(ink::FULL))
+                            .child(tr("Sign in with Ely.by")),
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.start_ely_sign_in();
+                        cx.notify();
+                    })),
+                )
+            })
             .when(configured, |d| {
                 d.child(
                     ui::text(12., FontWeight::NORMAL, 0.45)
