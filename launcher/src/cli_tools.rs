@@ -28,6 +28,9 @@ const NOT_TOOLS: &[&str] = &[
     "account sign-in",
     "account list",
     "account session",
+    // Public configuration and diagnostics are local CLI-only, never agent tools.
+    "account ely-configure",
+    "account ely-status",
 ];
 
 /// Commands that delete the player's things: their tools need `confirm: true`.
