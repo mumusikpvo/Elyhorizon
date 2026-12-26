@@ -20,6 +20,7 @@ pub struct AuthSession {
     pub uuid: u128,
     pub xuid: Option<String>,
     access_token: String,
+    ely: bool,
 }
 impl std::fmt::Debug for AuthSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -40,6 +41,8 @@ pub fn parse_uuid(text: &str) -> Option<u128> {
 }
 
 impl AuthSession {
+    pub fn is_ely(&self) -> bool { self.ely }
+
     /// For tests and harnesses.
     pub fn new(name: &str, uuid: u128, access_token: &str) -> Self {
         Self {
@@ -47,6 +50,7 @@ impl AuthSession {
             uuid,
             xuid: None,
             access_token: access_token.to_owned(),
+            ely: false,
         }
     }
 
@@ -68,14 +72,15 @@ impl AuthSession {
         let access_token = field("access_token")
             .filter(|t| !t.is_empty())
             .ok_or("the session has no access token")?;
-        if field("user_type").is_some_and(|t| t != "msa") {
-            return Err("the session is not a Microsoft account session".into());
+        if field("user_type").is_some_and(|t| t != "msa" && t != "elyby") {
+            return Err("the session uses an unsupported account provider".into());
         }
         Ok(Self {
             name: name.to_owned(),
             uuid,
             xuid: field("xuid").map(str::to_owned),
             access_token: access_token.to_owned(),
+            ely: field("user_type") == Some("elyby"),
         })
     }
     /// Read the session file the launcher wrote and delete it at once. It
@@ -352,6 +357,7 @@ pub fn discovery_overridden() -> bool {
 
 /// The discovery document, fetched once per game (a failure is retried next time).
 pub(crate) fn discovery() -> Result<Arc<serde_json::Value>, JoinError> {
+    if using_ely() { return Ok(Arc::new(ely_discovery())); }
     static CACHE: Mutex<Option<Arc<serde_json::Value>>> = Mutex::new(None);
     if let Some(d) = CACHE.lock().unwrap().clone() {
         return Ok(d);
@@ -369,6 +375,25 @@ pub(crate) fn discovery() -> Result<Arc<serde_json::Value>, JoinError> {
     Ok(doc)
 }
 
+/// A server must opt into Ely explicitly; never fall back between identity providers.
+pub fn using_ely() -> bool {
+    current().map_or_else(
+        || std::env::var("HORIZON_AUTH_PROVIDER").is_ok_and(|v| v == "elyby"),
+        |s| s.ely,
+    )
+}
+
+fn ely_discovery() -> serde_json::Value {
+    serde_json::json!({"discovery": {
+        "session": {"endpoints": {
+            "join": {"uri": "https://authserver.ely.by/session/join"},
+            "verify": {"uri": "https://authserver.ely.by/session/hasJoined"},
+            "getProfileById": {"uri": "https://authserver.ely.by/session/profile/{profileId}"}
+        }},
+        "profiles": {"endpoints": {"getByName": {"uri": "https://authserver.ely.by/api/users/profiles/minecraft/{name}"}}}
+    }})
+}
+
 /// MinecraftServicesDiscoveryService.getUrl(service, endpoint).
 pub fn endpoint(doc: &serde_json::Value, service: &str, name: &str) -> Option<String> {
     doc.pointer(&format!("/discovery/{service}/endpoints/{name}/uri"))
@@ -382,6 +407,7 @@ pub fn endpoint(doc: &serde_json::Value, service: &str, name: &str) -> Option<St
 /// attributes call falls back to the offline properties, a failed profile call
 /// to no actions, as vanilla does. Blocks: call it off the main thread.
 pub fn fetch_account_status(session: &AuthSession) -> crate::ban_notice::AccountStatus {
+    if session.ely { return crate::ban_notice::AccountStatus::default(); }
     use crate::ban_notice::{AccountStatus, parse_profile_actions, parse_properties};
     let Ok(doc) = discovery() else {
         return AccountStatus::default();
@@ -578,6 +604,7 @@ pub fn parse_certificates(body: &str) -> Option<ChatKeyPair> {
 /// UserApiService.getKeyPair: the certificates endpoint, POSTed with the
 /// access token.
 pub fn fetch_chat_keys(session: &AuthSession) -> Result<ChatKeyPair, JoinError> {
+    if session.ely { return Err(JoinError::Unavailable); }
     let doc = discovery()?;
     let url = endpoint(&doc, "player", "getCertificates").ok_or(JoinError::Unavailable)?;
     let body = match agent()
@@ -626,6 +653,7 @@ pub fn prepare_chat_keys(now: bool) {
 
 /// Prepare keys for this player, independently of the other local accounts.
 pub fn prepare_chat_keys_for(session: Arc<AuthSession>, now: bool) {
+    if session.ely { return; }
     let uuid = session.uuid;
     let mut accounts = CHAT_KEYS.lock().unwrap();
     let keys = accounts.entry(uuid).or_default();
@@ -695,6 +723,12 @@ const MINECRAFT_PROFILE: &str = "https://api.minecraftservices.com/minecraft/pro
 /// Single-player and integrated servers often send no `textures` property, or
 /// one without the equipped cape; the client asks the profile endpoint once.
 pub fn own_textures(session: &AuthSession) -> Option<crate::skins::Textures> {
+    if session.ely {
+        let body = agent().get(&format!("https://authserver.ely.by/session/profile/{:032x}", session.uuid)).call().ok()?.into_string().ok()?;
+        let profile: serde_json::Value = serde_json::from_str(&body).ok()?;
+        let value = profile.pointer("/properties/0/value").and_then(|v| v.as_str())?;
+        return Some(crate::skins::unpack(value, crate::skins::Signature::Unsigned, &crate::skins::ELY_TEXTURE_URIS));
+    }
     let response = agent()
         .get(MINECRAFT_PROFILE)
         .set("Authorization", &format!("Bearer {}", session.access_token))
