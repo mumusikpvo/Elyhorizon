@@ -570,6 +570,7 @@ fn tokens(status: u16, value: &Value, previous: Option<&Secrets>) -> Result<Secr
         minecraft_expires_at: now().saturating_add(seconds),
         xuid: None,
         owns: false,
+        owns_checked_at: 0,
     })
 }
 
