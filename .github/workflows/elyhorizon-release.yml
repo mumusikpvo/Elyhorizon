@@ -35,7 +35,7 @@ jobs:
     env:
       RUSTFLAGS: -C target-feature=+crt-static
       # Public Desktop registration, compiled into the EXE; never provide a client secret.
-      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
+      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID || 'elyhorizon12' }}
       HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
       HORIZON_TELEMETRY_URL: 'off'
       HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
