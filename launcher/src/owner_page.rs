@@ -53,7 +53,6 @@ impl Launcher {
             Some(SignInState::Starting) => Shown::Starting("Asking Microsoft…"),
             Some(SignInState::Working(phase)) => Shown::Starting(phase.label()),
             Some(SignInState::Code(code)) => Shown::Code(&code.verification_uri, &code.user_code),
-            Some(SignInState::Done(Err(_))) => Shown::Error(&error),
             Some(SignInState::Done(Ok(_))) | None => Shown::Idle,
         };
         if crate::glass_ui::on() {
