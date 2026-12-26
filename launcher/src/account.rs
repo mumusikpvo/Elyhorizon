@@ -3211,6 +3211,30 @@ pub fn launch_for_game(
     if accounts.selected().is_none() {
         accounts.selected = accounts.accounts.first().map(|a| a.uuid.clone());
     }
+    // Ely.by accounts authenticate with their own Yggdrasil session and do not claim
+    // Microsoft game ownership. They can play an already-installed game, but never
+    // authorize downloading Mojang game files.
+    if let Some(account) = accounts.selected().filter(|a| a.is_ely()).cloned() {
+        let _operation = session::lock(store).map_err(|keyring| NoOwner { keyring: Some(keyring) })?;
+        let secrets = secrets_in(store, &account.uuid)
+            .filter(|s| s.ely)
+            .ok_or_else(|| NoOwner { keyring: Some(crate::i18n::tr(ely::EXPIRED).to_owned()) })?;
+        return match ely::refresh(&account, secrets) {
+            Check::Owns(renewed, secrets) => {
+                store.set(&renewed.uuid, &serde_json::to_string(&secrets).map_err(|keyring| NoOwner { keyring: Some(keyring) })?)
+                    .map_err(|keyring| NoOwner { keyring: Some(keyring) })?;
+                accounts.update(renewed.clone());
+                Ok(Launch { session: Some((renewed, secrets)), ..Launch::default() })
+            }
+            Check::NoAnswer(message, secrets) => {
+                let _ = store.set(&account.uuid, &serde_json::to_string(&secrets).unwrap_or_default());
+                Err(NoOwner { keyring: Some(message) })
+            }
+            Check::DoesNot(_) | Check::Trusted(_, _) => Err(NoOwner {
+                keyring: Some(crate::i18n::tr(ely::EXPIRED).to_owned()),
+            }),
+        };
+    }
     let pass = launch(ep, client_id, store, accounts)?;
     // This pass's verdict first: a session means the services just said the
     // selected account owns it (its save may have failed — the pass already
@@ -3272,10 +3296,10 @@ pub fn write_session_file(
     let mut file = options.open(&path).map_err(|e| e.to_string())?;
     let body = json!({
         "name": account.name,
-        "uuid": account.uuid,
+        "uuid": account.profile_uuid(),
         "access_token": secrets.minecraft_token,
-        "user_type": "msa",
-        "xuid": secrets.xuid,
+        "user_type": if secrets.ely { "elyby" } else { "msa" },
+        "xuid": if secrets.ely { None::<String> } else { secrets.xuid.clone() },
     });
     std::io::Write::write_all(&mut file, body.to_string().as_bytes()).map_err(|e| e.to_string())?;
     Ok(path)
