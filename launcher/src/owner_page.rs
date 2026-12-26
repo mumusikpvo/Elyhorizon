@@ -305,6 +305,10 @@ impl Launcher {
         use crate::glass_ui::{self as ui, white};
         use horizon_theme::glass::{ink, radius};
         let t = self.theme;
+        let sign_in_busy = matches!(
+            &self.sign_in_state,
+            Some(SignInState::Starting | SignInState::ElyStarting | SignInState::Browser(_) | SignInState::Working(_) | SignInState::Code(_))
+        );
         let panel = || {
             div()
                 .mt(px(20.))
