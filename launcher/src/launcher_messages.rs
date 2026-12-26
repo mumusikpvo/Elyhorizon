@@ -863,6 +863,9 @@ impl Launcher {
         changed |= specimen::wanted() && !motion::still();
         if let Some(sign_in) = &self.sign_in {
             if let Some(state) = sign_in_change(&mut self.sign_in_state, sign_in.state()) {
+                if let SignInState::Browser(ref uri) = state {
+                    cx.open_url(uri);
+                }
                 if let SignInState::Done(Ok(ref account)) = state {
                     self.auth_busy.remove(&account.uuid);
                     self.sign_in_target = None;
