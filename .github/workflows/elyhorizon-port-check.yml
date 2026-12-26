@@ -1,6 +1,7 @@
 name: ElyHorizon upstream port checks
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - sync/horizon-upstream-2026-12-26
@@ -25,5 +26,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Test launcher account flows (Microsoft and Ely.by)
+        run: cargo test --manifest-path launcher/Cargo.toml --locked --lib --bins
       - name: Test game authentication and texture handling
         run: cargo test --locked -p horizon-client-render --no-default-features --lib auth::tests
