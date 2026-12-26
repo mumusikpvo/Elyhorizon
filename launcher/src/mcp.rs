@@ -296,7 +296,7 @@ impl Session {
                 }))
                 .unwrap())
             }
-            "account_sign_in_ely" => {
+            "account_ely_sign_in" | "account_sign_in_ely" => {
                 if let Some(s) = self.sign_in.take() { s.cancel(); }
                 let sign_in = SignIn::start_ely(None);
                 let deadline = std::time::Instant::now() + Duration::from_secs(30);
