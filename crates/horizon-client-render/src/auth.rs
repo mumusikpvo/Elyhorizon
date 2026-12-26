@@ -831,6 +831,33 @@ mod tests {
 
     const UUID: u128 = 0x069a79f444e94726a5befca90e38aaf5;
 
+    #[test]
+    fn elyby_session_is_accepted_without_changing_microsoft_sessions() {
+        let ely = AuthSession::parse(
+            r#"{"name":"ElyPlayer","uuid":"ffc8fdc95824509e8a57c99b940fb996","access_token":"ely-token","user_type":"elyby"}"#,
+        ).unwrap();
+        assert!(ely.is_ely());
+        assert_eq!(ely.name, "ElyPlayer");
+        assert_eq!(ely.access_token(), "ely-token");
+        let msa = AuthSession::parse(
+            r#"{"name":"Microsoft","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"msa-token","user_type":"msa"}"#,
+        ).unwrap();
+        assert!(!msa.is_ely());
+        assert!(AuthSession::parse(
+            r#"{"name":"Other","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"x","user_type":"unknown"}"#,
+        ).is_err());
+    }
+
+    #[test]
+    fn elyby_discovery_uses_ely_session_endpoints() {
+        let doc = ely_discovery();
+        assert_eq!(endpoint(&doc, "session", "join").as_deref(),
+            Some("https://authserver.ely.by/session/join"));
+        assert_eq!(endpoint(&doc, "session", "verify").as_deref(),
+            Some("https://authserver.ely.by/session/hasJoined"));
+        assert!(endpoint(&doc, "player", "getCertificates").is_none());
+    }
+
     /// Runs `with_one_retry` over these answers, in order: the result and how
     /// many it asked for.
     fn joined(answers: &[Result<(), JoinError>]) -> (Result<(), JoinError>, usize) {
