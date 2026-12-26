@@ -71,18 +71,12 @@ perform that check with their registered Desktop ID and a real test account.
 ## Automatic installation and file sources
 
 Ely.by authenticates the player identity and supplies the session and skin
-for compatible multiplayer servers. A fresh successful Ely.by sign-in can
-authorize the launcher to fetch missing game files from the official Minecraft
-URLs. A remembered/offline Ely.by session is enough to play an installed game,
-but it never authorizes a new download. This is a provider authentication
-decision, not a claim that the Ely.by account owns a Microsoft Minecraft
-licence.
-
-Minecraft files come from the official URLs in the version manifest; Java
-comes from the configured official runtime sources. The publicly documented
-Ely API does not expose a complete Minecraft distribution mirror. The launcher
-does not label Mojang downloads as Ely.by downloads or invent replacement CDN
-endpoints.
+for compatible multiplayer servers. It does not prove ownership of Minecraft:
+Java Edition and never authorizes downloading missing Java game files from
+Mojang. To use an imported Java instance, install its game files first with the
+official Minecraft launcher or a supported third-party launcher. Ely.by then
+authenticates the player when the instance starts; it does not unlock a
+Microsoft game licence.
 
 The updated Horizon Rust client reads Ely.by sessions directly through its
 provider-specific authentication discovery endpoints. It validates Ely.by
@@ -93,8 +87,9 @@ authenticate an Ely.by account.
 
 Imported Minecraft: Java Edition instances still use the separately verified
 authlib-injector 1.2.8 Java agent, and the launcher adds it only when an Ely.by
-account is selected. A fresh Ely.by sign-in can also authorize the download of
-missing files from the official Minecraft manifest; an offline token cannot.
+account is selected. The Java version and libraries must already be installed;
+Ely.by authentication does not replace the Microsoft ownership check for
+downloading Minecraft: Java Edition from Mojang.
 
 To build and publish the Windows launcher and matching client from your fork,
 use the [ElyHorizon GitHub Actions release workflow](elyhorizon-releases.md).
