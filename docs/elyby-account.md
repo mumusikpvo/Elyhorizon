@@ -68,46 +68,27 @@ install its actual setup EXE on clean Windows, complete browser consent, check t
 selected profile, restart the launcher and verify refresh. The maintainer must
 perform that check with their registered Desktop ID and a real test account.
 
-### Local verification on 2026-11-07
-
-With public Desktop ID `elyherizondesktop`, the live preflight passed. A locally
-compiled installer containing the rebuilt launcher and Horizon client was installed
-under an isolated test application ID and fresh data homes. With all runtime
-`HORIZON_ELY_*` variables removed, the installed EXE reported the embedded public
-ID, completed real browser sign-in and the loopback callback, selected the profile,
-and refreshed it from a separate process to `Ready for online play`. Both installed
-program hashes matched the staged files. Uninstallation preserved the isolated
-profile and player-data marker.
-
-This used a local development launcher build and an optimized `fast` game build,
-not a GitHub-produced release or a pristine Windows VM. The same checks are wired
-into the release workflow, but its actual artifact still needs the clean-Windows
-interactive verification above. No backend deployment is required.
-
 ## Automatic installation and file sources
 
-A freshly authenticated Ely.by account can install missing Minecraft files,
-libraries, assets and Java through the existing downloader. Cached files are
-checked against their published size and SHA-1; incomplete downloads resume.
-The offline developer option and an unverified cached session do not authorize
-a download. Microsoft accounts still use the existing ownership check.
+Ely.by authenticates the player identity and supplies the session and skin
+for compatible multiplayer servers. The current upstream owner gate still
+requires a Microsoft account that owns Minecraft: Java Edition to authorize
+automatic installation or downloading of missing Minecraft files. Ely.by
+sign-in alone does not grant a Minecraft licence and is not treated as a
+Microsoft ownership answer.
 
-Ely.by handles identity and textures. Minecraft files come from the official
-URLs in the version manifest; Java comes from the configured official runtime
-sources. The publicly documented Ely API does not expose a complete Minecraft
-distribution mirror. The launcher does not label Mojang downloads as Ely.by
-downloads or invent replacement CDN endpoints.
+Minecraft files come from the official URLs in the version manifest; Java
+comes from the configured official runtime sources. The publicly documented
+Ely API does not expose a complete Minecraft distribution mirror. The launcher
+does not label Mojang downloads as Ely.by downloads or invent replacement CDN
+endpoints.
 
-Java instances automatically use authlib-injector 1.2.8, official build 56. It
-is downloaded into the launcher's data directory, verified against its pinned
-SHA-256 on every use, and activated only for Ely sessions.
-
-For Horizon, distribute the updated `horizon-client.exe` beside
-`horizon-launcher.exe`. The launcher selects this bundled client when the
-installed version's Minecraft version and client/server hashes match its pins.
-Imported and native-mod builds retain their own executable. An upstream client
-without Ely support cannot read an Ely session. Updated Horizon refuses a bad
-session handoff instead of silently starting with a generated offline name.
+The updated Horizon Rust client reads Ely.by sessions directly through its
+provider-specific authentication discovery endpoints. It validates Ely.by
+texture hosts separately from Mojang texture hosts. No authlib-injector Java
+agent is required for the Rust client. Keep the matching updated client beside
+the launcher; an older upstream client without Ely.by session support cannot
+authenticate an Ely.by account.
 
 To build and publish the Windows launcher and matching client from your fork,
 use the [Elyhorizon GitHub Actions release workflow](elyhorizon-releases.md).
