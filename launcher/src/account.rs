@@ -2878,6 +2878,17 @@ impl Accounts {
         }
         Ok(())
     }
+    /// Whether the selected provider can start an already-installed game. Microsoft
+    /// still needs the ownership answer; a valid Ely.by session is sufficient for Play only.
+    pub fn can_play(&self, store: &dyn SecretStore) -> bool {
+        if self.selected().is_some_and(Account::is_ely) {
+            return self.selected().is_some_and(|a| {
+                secrets_in(store, &a.uuid).is_some_and(|s| s.ely && !s.sign_in_required)
+            });
+        }
+        self.has_owner(store)
+    }
+
     /// Whether an account here owned the game at its last check (the keychain's answer, no
     /// request): what Play needs.
     pub fn has_owner(&self, store: &dyn SecretStore) -> bool {
