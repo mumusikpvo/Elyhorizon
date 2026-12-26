@@ -28,7 +28,7 @@ pub(super) fn account_menu_rows(
                 subtitle: if needs_sign_in {
                     tr("Sign in again")
                 } else {
-                    tr("Microsoft")
+                    tr(a.provider_label())
                 },
                 needs_sign_in,
             }
@@ -48,7 +48,7 @@ impl Launcher {
     /// The chip's two lines: the name that plays, and how.
     pub(super) fn who_plays(&self) -> (String, &'static str) {
         match self.accounts.selected() {
-            Some(a) => (a.name.clone(), tr("Microsoft account")),
+            Some(a) => (a.name.clone(), tr(a.provider_label())),
             None => (String::new(), tr("Sign in with Microsoft")),
         }
     }
@@ -57,7 +57,10 @@ impl Launcher {
         let mut accounts = Accounts::load();
         let done = accounts.play_as(uuid).and_then(|()| accounts.save());
         match done {
-            Ok(()) => self.accounts = accounts,
+            Ok(()) => {
+                self.owner = Some(accounts.can_play(account::store()));
+                self.accounts = accounts;
+            }
             Err(e) => self.sign_in_state = Some(SignInState::Done(Err(e))),
         }
         self.account_menu = false;
