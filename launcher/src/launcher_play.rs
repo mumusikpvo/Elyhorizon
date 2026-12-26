@@ -1027,7 +1027,7 @@ impl Launcher {
         std::thread::spawn(move || {
             let store = account::store();
             let _ = tx.send(Msg::Keychain(account::no_keychain(&accounts.accounts)));
-            let _ = tx.send(Msg::Owner(accounts.has_owner(store)));
+            let _ = tx.send(Msg::Owner(accounts.can_play(store)));
         });
     }
 
@@ -1219,7 +1219,7 @@ impl Launcher {
                 let _ = tx.send(Msg::AccountRemoved(
                     uuid,
                     generation,
-                    Ok(Accounts::load().has_owner(account::store())),
+                    Ok(Accounts::load().can_play(account::store())),
                 ));
             }
         });
