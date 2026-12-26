@@ -89,6 +89,8 @@ jobs:
         run: cargo test --manifest-path launcher/Cargo.toml --release --locked --lib --bins
       - name: Test game authentication
         run: cargo test --locked -p horizon-client-render --no-default-features --lib auth::tests
+      - name: Test Ely.by skin texture allowlist
+        run: cargo test --locked -p horizon-client-render --no-default-features --lib skins::tests
       - name: Build launcher
         run: cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
       - name: Build matching Horizon client
