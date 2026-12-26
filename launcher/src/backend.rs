@@ -2713,36 +2713,31 @@ fn download_for(
 ) -> Result<(), String> {
     let v = &pins.version;
     match pass {
-        Ok(account::Launch {
-            owner: Some((owner, _)),
-            ..
-        }) => {
-            let name = owner.name;
+        Ok(pass) if pass.download_name().is_some() => {
+            let name = pass.download_name().expect("checked download authorization").to_owned();
             log(format!(
-                "{name} owns Minecraft: downloading {v} from Mojang"
+                "{name} authenticated: downloading {v} from official Minecraft servers"
             ));
             let os = match sources::Os::current() {
                 sources::Os::Linux => "linux",
                 sources::Os::MacOs => "osx",
                 sources::Os::Windows => "windows",
             };
-             mojang::download_http(pins, dir, os, mojang::JOBS, fetch, cancel, log).map_err(|e| {
-                 format!("\n  • Horizon tried to download {v} from Mojang for {name}, but: {e}")
-             })
+            mojang::download_http(pins, dir, os, mojang::JOBS, fetch, cancel, log).map_err(|e| {
+                format!("\n  • Horizon tried to download {v} from Mojang for {name}, but: {e}")
+            })
         }
-        // An owner by its last answer, who can't be asked now.
         Ok(pass) => Err(format!(
-            "\n  • Downloading {v} from Mojang needs your Microsoft account, which could not be \
-             checked: {}",
-            pass.offline.unwrap_or_default()
+            "\n  • Downloading {v} requires a fresh online sign-in. {}",
+            pass.offline.unwrap_or_else(|| "The selected account could not be checked.".into())
         )),
+        Err(refused) if refused.keyring.is_some() => Err(refused.keyring.unwrap()),
         Err(_) if signed_in => Err(
-            "\n  • No signed-in account owns Minecraft: Java Edition, so Horizon can't download it."
+            "\n  • No signed-in account could freshly authorize downloading Minecraft: Java Edition."
                 .into(),
         ),
         Err(_) => Err(crate::i18n::trf(
-            "\n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download \
-             {version} from Mojang.",
+            "\n  • Sign in with a Microsoft account that owns Minecraft: Java Edition or an Ely.by account to download {version}.",
             &[("version", v)],
         )),
     }
