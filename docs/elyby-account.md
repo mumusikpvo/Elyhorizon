@@ -126,8 +126,8 @@ Protocol references (documentation only):
 ## Diagnostics and clean-install checks
 
 See [the 0.2.2 stabilization report and verification checklist](elyhorizon-0.2.2-verification.md).
-The current public Ely.by application ID is `elyhorizon12`. The release workflow uses the
-Actions Variable `HORIZON_ELY_CLIENT_ID` when set and otherwise defaults to that ID. The older
+The current public Ely.by application ID is `elyhorizon12`. Release builds pin
+`HORIZON_ELY_CLIENT_ID=elyhorizon12`; this is public configuration, not a secret. The older
 `elyhorizondesktop` ID was rejected by the provider with HTTP 401 `invalid_client` on 2026-11-08;
 do not restore it. No client secret or fallback application ID is used.
 
