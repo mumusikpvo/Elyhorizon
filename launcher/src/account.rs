@@ -12,6 +12,7 @@
 //!
 //! The Azure app (client ID) is Horizon's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
 //! build time, or at run time to override it. Without one, sign-in says it is not configured.
+pub mod ely;
 pub mod session;
 
 use serde_json::{json, Value};
@@ -813,14 +814,28 @@ fn owns_game(ep: &Endpoints, token: &str) -> Result<bool, ServiceError> {
 /// A Minecraft profile, as the launcher shows and remembers it (no secrets).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Account {
-    /// The profile UUID without dashes.
+    /// Microsoft UUID or provider-namespaced identity such as ely:<uuid>.
     pub uuid: String,
     pub name: String,
-    /// The active skin's URL (textures.minecraft.net) and model ("classic" or "slim").
+    /// The active skin's URL and model ("classic" or "slim").
     #[serde(default)]
     pub skin: Option<(String, String)>,
     #[serde(default)]
     pub cape: Option<String>,
+}
+
+impl Account {
+    pub fn is_ely(&self) -> bool { self.uuid.starts_with("ely:") }
+    pub fn profile_uuid(&self) -> &str { self.uuid.strip_prefix("ely:").unwrap_or(&self.uuid) }
+    pub fn provider_label(&self) -> &'static str {
+        if self.is_ely() { "Ely.by account" } else { "Microsoft account" }
+    }
+}
+
+/// Validate a Minecraft Java player name without accepting path or command syntax.
+pub fn valid_offline_name(name: &str) -> bool {
+    (3..=16).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// The profile; none when the account has none (it doesn't own the game, or never made one).
@@ -871,6 +886,10 @@ fn profile(ep: &Endpoints, token: &str) -> Result<Option<Account>, ServiceError>
 /// What the keychain keeps for one account.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Secrets {
+    #[serde(default, skip_serializing_if = "is_false")]
+    ely_oauth: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    ely: bool,
     refresh_token: String,
     #[serde(default)]
     sign_in_required: bool,
@@ -891,6 +910,7 @@ pub struct Secrets {
 fn owned_at_sign_in() -> bool {
     true
 }
+fn is_false(value: &bool) -> bool { !value }
 impl std::fmt::Debug for Secrets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Secrets(<hidden>)")
@@ -925,6 +945,8 @@ impl Secrets {
     /// A sign-in that just passed the ownership check.
     fn new(refresh_token: String, mc: Minecraft) -> Self {
         Self {
+            ely_oauth: false,
+            ely: false,
             refresh_token,
             sign_in_required: false,
             minecraft_token: mc.token,
