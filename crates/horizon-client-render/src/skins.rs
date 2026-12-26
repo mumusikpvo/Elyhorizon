@@ -130,6 +130,22 @@ pub const TEXTURE_URIS: [&str; 2] = [
     "http://textures.minecraft.net/texture/{textureId}",
 ];
 
+/// Ely.by skin endpoints, plus the vanilla texture host.
+pub const ELY_TEXTURE_URIS: [&str; 8] = [
+    "https://textures.ely.by/",
+    "http://textures.ely.by/",
+    "https://ely.by/storage/",
+    "http://ely.by/storage/",
+    "https://skinsystem.ely.by/",
+    "http://skinsystem.ely.by/",
+    "https://textures.minecraft.net/texture/{textureId}",
+    "http://textures.minecraft.net/texture/{textureId}",
+];
+
+pub fn texture_uris() -> &'static [&'static str] {
+    if crate::auth::using_ely() { &ELY_TEXTURE_URIS } else { &TEXTURE_URIS }
+}
+
 /// `MinecraftServicesDiscoveryService`'s valid texture URIs: the discovery
 /// document's `profiles` / `getTexture` `validUris`, which
 /// `MinecraftServicesSessionService.isAllowedTextureDomain` checks texture URLs
