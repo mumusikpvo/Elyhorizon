@@ -47,6 +47,8 @@ impl Launcher {
         let state = match &self.sign_in_state {
             _ if sign_in_preview() => Shown::Code("https://www.microsoft.com/link", "K7Q-4MXR"),
             Some(SignInState::Browser(_)) => Shown::Starting("Waiting for Ely.by…"),
+            Some(SignInState::ElyStarting) => Shown::Starting("Starting Ely.by…"),
+            Some(SignInState::Done(Err(_))) => Shown::Error(&error),
             _ if !configured => Shown::Error(tr(account::NOT_CONFIGURED)),
             Some(SignInState::Starting) => Shown::Starting("Asking Microsoft…"),
             Some(SignInState::Working(phase)) => Shown::Starting(phase.label()),
