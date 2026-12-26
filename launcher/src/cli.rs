@@ -2299,7 +2299,11 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
         }
         AccountCmd::SignIn { target: Some(who) } => {
             let a = find(&accounts, &who)?;
-            let sign_in = account::SignIn::start_for(a.clone());
+            let sign_in = if a.is_ely() {
+                account::SignIn::start_ely(Some(a.clone()))
+            } else {
+                account::SignIn::start_for(a.clone())
+            };
             let mut shown = false;
             let signed_in = loop {
                 match sign_in.state() {
@@ -2316,6 +2320,11 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                                 a.name, code.verification_uri, code.user_code
                             );
                         }
+                    }
+                    account::SignInState::Browser(url) if !shown => {
+                        shown = true;
+                        if as_json { json(serde_json::json!({ "link": url })); }
+                        else { eprintln!("To sign {} in again, open this link in a browser: {}", a.name, url); }
                     }
                     account::SignInState::Done(result) => break result?,
                     _ => {}
@@ -2344,6 +2353,10 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                             "To sign in, open {} in a browser and enter the code {}",
                             code.verification_uri, code.user_code
                         );
+                    }
+                    account::SignInState::Browser(url) if !shown => {
+                        shown = true;
+                        eprintln!("To sign in with Ely.by, open this link in a browser: {url}");
                     }
                     account::SignInState::Done(result) => break result?,
                     _ => {}
