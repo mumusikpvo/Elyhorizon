@@ -440,6 +440,13 @@ mod tests {
         assert!(accounts.can_play(&store));
         assert!(!accounts.has_owner(&store));
         assert_eq!(accounts.find(&format!("ely:{UUID}")), Some(&ely));
+        let dir = std::env::temp_dir().join(format!("ely-session-file-{}", std::process::id()));
+        let path = write_session_file(&dir, &ely, &secrets).unwrap();
+        let session: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(session["uuid"], UUID);
+        assert_eq!(session["user_type"], "elyby");
+        let _ = std::fs::remove_dir_all(dir);
         accounts.accounts.swap(0, 1);
         assert_eq!(accounts.find(UUID), Some(&microsoft));
         let endpoints = Endpoints {
