@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/mumusikpvo/Elyhorizon/releases"><img src="docs/media/readme/download-button.png" alt="Download ElyHorizon" width="400"></a><br>
-  <sub>ElyHorizon is an independent fork of <a href="https://github.com/horizon-rust/horizon">Horizon</a>. Ely.by sign-in is for compatible multiplayer authentication; downloading game files may still require a Microsoft account that owns Minecraft: Java Edition. See <a href="docs/elyby-account.md">Ely.by account setup</a>.</sub>
+  <sub>ElyHorizon is an independent fork of <a href="https://github.com/horizon-rust/horizon">Horizon</a>. Ely.by sign-in supports compatible multiplayer authentication and can authorize fresh downloads from official Minecraft servers; it does not grant a Microsoft licence. See <a href="docs/elyby-account.md">Ely.by account setup</a>.</sub>
 </p>
 
 <p align="center">
