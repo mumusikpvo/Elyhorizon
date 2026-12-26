@@ -2674,7 +2674,10 @@ pub fn java_game(
     }
     let version =
         crate::java_launch::resolve(crate::java_launch::read(&file(&start)?)?, &minecraft)?;
-    let jvm_args = split_args(&game.jvm_args);
+    let mut jvm_args = split_args(&game.jvm_args);
+    if player.ely {
+        jvm_args.push(account::ely::java_agent(&data_dir().join("authlib-injector"))?);
+    }
     fs::create_dir_all(&instance.home).map_err(|e| format!("{}: {e}", instance.home.display()))?;
     crate::java_launch::command(
         &version,
