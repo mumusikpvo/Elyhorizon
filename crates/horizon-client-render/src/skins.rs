@@ -151,10 +151,11 @@ pub const ELY_TEXTURE_URIS: [&str; 8] = [
 /// can't be fetched.
 pub fn texture_uris() -> &'static [String] {
     static URIS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    static ELY_URIS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    if crate::auth::using_ely() {
+        return ELY_URIS.get_or_init(|| ELY_TEXTURE_URIS.iter().map(|uri| (*uri).to_owned()).collect());
+    }
     URIS.get_or_init(|| {
-        if crate::auth::using_ely() {
-            return ELY_TEXTURE_URIS.iter().map(|uri| (*uri).to_owned()).collect();
-        }
         crate::auth::discovery_overridden()
             .then(|| crate::auth::discovery().ok())
             .flatten()
