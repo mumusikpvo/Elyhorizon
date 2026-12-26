@@ -6349,7 +6349,7 @@ mod tests {
              \n  • Or choose the folder where your launcher keeps Minecraft 26.3 (Minecraft \
              folder › Choose… in the launcher, --minecraft on the command line).\
              \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition or an Ely.by \
-             account to authorize downloading 26.3 from Mojang."
+             account to download 26.3."
         );
         let no_owner = || Ok(account::Launch::default());
         for (pass, signed_in) in [
