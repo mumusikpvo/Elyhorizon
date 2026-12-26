@@ -1251,12 +1251,14 @@ impl Launcher {
         std::thread::spawn(|| {
             horizon_launcher::private_window::detected();
         });
+        let ely = target.as_ref().is_some_and(account::Account::is_ely);
         self.sign_in = Some(match &target {
+            Some(account) if account.is_ely() => SignIn::start_ely(Some(account.clone())),
             Some(account) => SignIn::start_for(account.clone()),
             None => SignIn::start(),
         });
         self.sign_in_target = target;
-        self.sign_in_state = Some(SignInState::Starting);
+        self.sign_in_state = Some(if ely { SignInState::ElyStarting } else { SignInState::Starting });
     }
 
     /// Whether the sign-in failed because this launcher's files were replaced while it runs: its
