@@ -131,8 +131,9 @@ impl Options {
         if o.pregen {
             horizon_client::command::vanilla::set_horizon_commands(true);
         }
-        // The launcher's account: online-mode servers need it. A bad file
-        // only leaves the game offline.
+        // An explicit account handoff must not silently become another identity.
+        let explicit_session =
+            o.session_stdin || o.session_file.as_ref().is_some_and(|p| !p.is_empty());
         let session = if o.developer_single_player {
             Ok(None)
         } else if o.session_stdin {
@@ -156,6 +157,12 @@ impl Options {
                 horizon_client::auth::prepare_chat_keys(true);
             }
             Ok(None) => {}
+            Err(e) if explicit_session => {
+                return Err(launch_api::UsageError(format!(
+                    "Could not load the signed-in account: {e}"
+                ))
+                .into());
+            }
             Err(e) => eprintln!("Horizon: not signed in: {e}"),
         }
         if let Some(name) = &o.player_name {
