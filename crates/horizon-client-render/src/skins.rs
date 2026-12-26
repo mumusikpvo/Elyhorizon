@@ -149,12 +149,16 @@ pub const ELY_TEXTURE_URIS: [&str; 8] = [
 /// without asking it; another environment (`HORIZON_API_DISCOVERY`) is asked
 /// once per game, and keeps [`TEXTURE_URIS`] when its document lists none or
 /// can't be fetched.
-pub fn texture_uris() -> &'static [String] {
-    static URIS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+pub fn ely_texture_uris() -> &'static [String] {
     static ELY_URIS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    ELY_URIS.get_or_init(|| ELY_TEXTURE_URIS.iter().map(|uri| (*uri).to_owned()).collect())
+}
+
+pub fn texture_uris() -> &'static [String] {
     if crate::auth::using_ely() {
-        return ELY_URIS.get_or_init(|| ELY_TEXTURE_URIS.iter().map(|uri| (*uri).to_owned()).collect());
+        return ely_texture_uris();
     }
+    static URIS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     URIS.get_or_init(|| {
         crate::auth::discovery_overridden()
             .then(|| crate::auth::discovery().ok())
