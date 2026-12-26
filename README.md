@@ -1,23 +1,23 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/title-dark.png">
-    <img src="docs/media/readme/title-light.png" alt="Horizon" width="320">
+    <img src="docs/media/readme/title-light.png" alt="ElyHorizon" width="320">
   </picture>
 </p>
 
 <p align="center">
-  <b>Minecraft 26.4.1, rewritten from scratch in Rust.</b><br>
-  Play on existing worlds and servers.
+  <b>ElyHorizon — Horizon with Ely.by account support.</b><br>
+  An independent distribution of the Rust Minecraft client.
 </p>
 
 <p align="center">
-  <a href="https://playhorizon.dev/download"><img src="docs/media/readme/download-button.png" alt="Download the Horizon launcher for Windows, macOS and Linux" width="400"></a><br>
-  <sub>You need your own copy of Minecraft: Java Edition. Download Horizon only from playhorizon.dev or this repository's <a href="https://github.com/horizon-rust/horizon/releases">Releases</a>. Other sources are not Horizon. See <a href="docs/security.md#official-download-sources">official download sources</a>.</sub>
+  <a href="https://github.com/mumusikpvo/Elyhorizon/releases"><img src="docs/media/readme/download-button.png" alt="Download ElyHorizon" width="400"></a><br>
+  <sub>ElyHorizon is an independent fork of <a href="https://github.com/horizon-rust/horizon">Horizon</a>. Ely.by sign-in is for compatible multiplayer authentication; downloading game files may still require a Microsoft account that owns Minecraft: Java Edition. See <a href="docs/elyby-account.md">Ely.by account setup</a>.</sub>
 </p>
 
 <p align="center">
+  <a href="docs/elyby-account.md"><b>Ely.by setup</b></a> ·
   <a href="https://playhorizon.dev/docs/install"><b>Install guide</b></a> ·
-  <a href="https://playhorizon.dev/docs/"><b>Docs</b></a> ·
   <a href="https://playhorizon.dev/mods"><b>Mods</b></a> ·
   <a href="#official-smp"><b>SMP</b></a> ·
   <a href="https://discord.gg/playhorizon"><b>Discord</b></a>
