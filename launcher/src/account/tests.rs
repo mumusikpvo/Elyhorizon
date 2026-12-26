@@ -414,6 +414,8 @@ fn refresh_only_when_the_token_runs_out() {
     );
     assert!(renewed_account.skin.is_some());
     let revoked = Secrets {
+        ely: false,
+        ely_oauth: false,
         refresh_token: "revoked".into(),
         minecraft_expires_at: 0,
         ..kept
@@ -1017,6 +1019,8 @@ fn accounts_keep_secrets_in_the_store_only() {
         cape: None,
     };
     let secrets = Secrets {
+        ely: false,
+        ely_oauth: false,
         refresh_token: "r".into(),
         sign_in_required: false,
         minecraft_token: "mc-secret".into(),
@@ -1710,6 +1714,8 @@ fn session_files_are_private_and_complete() {
         cape: None,
     };
     let secrets = Secrets {
+        ely: false,
+        ely_oauth: false,
         refresh_token: "r".into(),
         sign_in_required: false,
         minecraft_token: "mc-token".into(),
@@ -3155,6 +3161,8 @@ fn a_running_game_gets_a_renewed_session_only_when_ready() {
     signed_in(
         &store,
         &Secrets {
+            ely: false,
+            ely_oauth: false,
             refresh_token: "revoked".into(),
             ..secrets("old-minecraft", true)
         },
@@ -3173,6 +3181,8 @@ fn revoked_refresh_is_remembered_until_a_successful_sign_in() {
     let mut accounts = signed_in(
         &store,
         &Secrets {
+            ely: false,
+            ely_oauth: false,
             refresh_token: "revoked".into(),
             ..secrets("old-minecraft", true)
         },
@@ -4623,6 +4633,8 @@ fn unexpired_token_returning_401_is_refreshed_and_retried() {
         cape: None,
     };
     let secrets = Secrets {
+        ely: false,
+        ely_oauth: false,
         refresh_token: "ms-refresh-1".into(),
         sign_in_required: false,
         minecraft_token: "stale-token".into(),
