@@ -6348,8 +6348,8 @@ mod tests {
              MultiMC, the Modrinth App, ATLauncher, GDLauncher or Dawn Client, then prepare again.\
              \n  • Or choose the folder where your launcher keeps Minecraft 26.3 (Minecraft \
              folder › Choose… in the launcher, --minecraft on the command line).\
-             \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download \
-             26.3 from Mojang."
+             \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition or an Ely.by \
+             account to authorize downloading 26.3 from Mojang."
         );
         let no_owner = || Ok(account::Launch::default());
         for (pass, signed_in) in [
@@ -6361,7 +6361,7 @@ mod tests {
         }
         assert!(asked.lock().unwrap().is_empty());
         assert!(!dir.exists());
-        // An owner: Mojang is asked (and the download fails here, without network).
+        // A Microsoft owner: Mojang is asked (and the download fails here, without network).
         let owner = account::Account {
             uuid: "069a79f444e94726a5befca90e38aaf5".into(),
             name: "Notch".into(),
@@ -6427,8 +6427,8 @@ mod tests {
             &backend[start..start + backend[start + 1..].find("\n}\n").unwrap()]
         };
         assert!(body("download_for").contains("mojang::download_http("));
-        assert!(body("download_for_owner").contains("account::launch_fresh("));
-        assert!(!body("download_for_owner").contains("launch_for_game("));
+        assert!(body("download_for_owner").contains("account::launch_for_download("));
+        assert!(!body("download_for_owner").contains("account::launch_fresh("));
         // `download_for` is defined once and called once, by `download_for_owner`.
         assert_eq!(backend.matches("download_for(").count(), 2);
         assert!(body("download_for_owner").contains("download_for("));
