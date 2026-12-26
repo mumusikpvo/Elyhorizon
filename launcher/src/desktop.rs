@@ -101,7 +101,7 @@ pub fn launcher_entry(exe: &Path) -> String {
          Type=Application\n\
          Name=ElyHorizon\n\
          GenericName=Game launcher\n\
-         Comment=Install, prepare and play ElyHorizon, a Rust Minecraft: Java Edition client\n\
+         Comment=Install, prepare and play ElyHorizon, Minecraft: Java Edition {minecraft}\n\
          Exec={}\n\
          TryExec={}\n\
          Icon=horizon\n\
