@@ -1236,7 +1236,7 @@ impl Launcher {
         self.cancel_sign_in();
         self.sign_in_target = expected.clone();
         self.sign_in = Some(SignIn::start_ely(expected));
-        self.sign_in_state = Some(SignInState::Starting);
+        self.sign_in_state = Some(SignInState::ElyStarting);
     }
 
     pub(crate) fn re_sign_in(&mut self, uuid: &str) {
