@@ -412,7 +412,7 @@ jobs:
 
   release:
     needs: [build, linux, macos]
-    if: github.event_name == 'push' || inputs.publish
+    if: always() && needs.build.result == 'success' && needs.linux.result == 'success' && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
