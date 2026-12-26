@@ -2617,7 +2617,6 @@ pub fn java_game(
             instance.name
         )
     })?;
-    let player = account::java_player()?;
     let minecraft = data_dir().join("minecraft");
     let id = mojang::relative(&game.minecraft)?;
     let natives = minecraft.join("natives").join(&id);
@@ -2675,6 +2674,8 @@ pub fn java_game(
     }
     let version =
         crate::java_launch::resolve(crate::java_launch::read(&file(&start)?)?, &minecraft)?;
+    // Obtain the session after downloads and loader installation, which can take a while.
+    let player = account::java_player()?;
     let mut jvm_args = split_args(&game.jvm_args);
     if player.ely {
         jvm_args.push(account::ely::java_agent(&data_dir().join("authlib-injector"))?);
