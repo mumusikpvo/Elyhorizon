@@ -872,8 +872,9 @@ impl Launcher {
                     self.accounts = Accounts::load();
                     self.load_profile_heads();
                     self.load_auth_statuses(false);
-                    // Sign-in refuses accounts that don't own the game.
-                    self.owner = Some(true);
+                    // Ely.by sessions may play an already-installed game without
+                    // claiming Microsoft ownership; Microsoft accounts must pass the owner gate.
+                    self.owner = Some(account.is_ely() || self.accounts.has_owner(account::store()));
                     self.owner_screen_open = false;
                     // The sign-in opened the store already, so this doesn't wait for it.
                     self.keychain = account::no_keychain(&self.accounts.accounts);
