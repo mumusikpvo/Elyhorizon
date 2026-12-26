@@ -274,6 +274,7 @@ impl Session {
                     SignInState::Starting => json!({ "state": "starting" }),
                     SignInState::Working(phase) => json!({ "state": "working", "phase": phase }),
                     SignInState::Code(c) => json!({ "state": "waiting for the player", "link": c.verification_uri, "code": c.user_code }),
+                    SignInState::Browser(url) => json!({ "state": "waiting for Ely.by browser approval", "link": url }),
                     SignInState::Done(Ok(a)) => json!({ "state": "signed in", "name": a.name }),
                     SignInState::Done(Err(e)) => json!({ "state": "failed", "error": e }),
                 });
@@ -284,15 +285,33 @@ impl Session {
                     "accounts": accounts.accounts.iter().zip(statuses).map(|(a, status)| json!({ "name": a.name, "uuid": a.uuid, "authentication": status })).collect::<Vec<_>>(),
                     "plays_as": accounts.selected().map(|a| a.name.clone()),
                     "sign_in_configured": account::client_id().is_some(),
+                    "elyby_sign_in_configured": account::ely::oauth::Config::load().is_ok(),
                     // Sign-ins outlast the launcher: in the keychain, or in the secrets file
                     // where it refused them (`secrets_file`: the file holds a sign-in).
                     "keychain": account::no_keychain(&accounts.accounts).is_none(),
                     "secrets_file": account::in_secrets_file(),
                     // Play needs an account that owns the game (the owner gate).
-                    "owner": accounts.has_owner(store),
+                    "owner": accounts.can_play(store),
                     "sign_in": sign_in,
                 }))
                 .unwrap())
+            }
+            "account_sign_in_ely" => {
+                if let Some(s) = self.sign_in.take() { s.cancel(); }
+                let sign_in = SignIn::start_ely(None);
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                let state = loop {
+                    match sign_in.state() {
+                        SignInState::Starting if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+                        state => break state,
+                    }
+                };
+                self.sign_in = Some(sign_in);
+                match state {
+                    SignInState::Browser(url) => Ok(format!("Ask the player to open this Ely.by authorization link: {url}")),
+                    SignInState::Done(Err(e)) => Err(e),
+                    _ => Err("Ely.by did not start browser authorization. Try again.".into()),
+                }
             }
             "account_sign_in" => {
                 account::client_id().ok_or(account::NOT_CONFIGURED)?;
