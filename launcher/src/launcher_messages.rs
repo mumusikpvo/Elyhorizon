@@ -867,6 +867,9 @@ impl Launcher {
                     cx.open_url(uri);
                 }
                 if let SignInState::Done(Ok(ref account)) = state {
+                    if account.is_ely() {
+                        self.return_after_ely_login(cx);
+                    }
                     self.auth_busy.remove(&account.uuid);
                     self.sign_in_target = None;
                     self.accounts = Accounts::load();
