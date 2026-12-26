@@ -90,6 +90,12 @@ agent is required for the Rust client. Keep the matching updated client beside
 the launcher; an older upstream client without Ely.by session support cannot
 authenticate an Ely.by account.
 
+Imported Minecraft: Java Edition instances still use the separately verified
+authlib-injector 1.2.8 Java agent, and the launcher adds it only when an Ely.by
+account is selected. As with the Rust client, the Java instance must already
+have its game files installed unless a Microsoft account that owns Java Edition
+is available to authorize the download.
+
 To build and publish the Windows launcher and matching client from your fork,
 use the [Elyhorizon GitHub Actions release workflow](elyhorizon-releases.md).
 
