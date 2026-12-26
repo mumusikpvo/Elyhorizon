@@ -123,6 +123,10 @@ enum ServersCmd {
 enum AccountCmd {
     /// The signed-in accounts and which one plays
     List,
+    /// Show the public Ely.by Desktop OAuth configuration (no secrets or user tokens)
+    ElyStatus,
+    /// Sign in with an Ely.by account in the system browser (PKCE)
+    ElySignIn,
     /// Sign in with a Microsoft account in your browser (device code). Play needs one that owns
     /// Minecraft: Java Edition
     SignIn {
@@ -2229,6 +2233,33 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
             .ok_or_else(|| format!("No signed-in account {who}. See `horizon-launcher account`."))
     };
     match action {
+        AccountCmd::ElyStatus => {
+            let status = account::ely::oauth::status()?;
+            if as_json {
+                json(status);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&status).map_err(|e| e.to_string())?);
+            }
+        }
+        AccountCmd::ElySignIn => {
+            let sign_in = account::SignIn::start_ely(None);
+            let mut shown = false;
+            let signed_in = loop {
+                match sign_in.state() {
+                    account::SignInState::Browser(url) if !shown => {
+                        shown = true;
+                        if as_json { json(serde_json::json!({ "link": url })); }
+                        else { eprintln!("To sign in with Ely.by, open this link in a browser: {url}"); }
+                    }
+                    account::SignInState::Done(result) => break result?,
+                    _ => {}
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            };
+            kept_after_exit(&signed_in)?;
+            if as_json { json(serde_json::json!({ "signed_in": signed_in.uuid })); }
+            else { println!("Signed in with Ely.by as {}.", signed_in.name); }
+        }
         AccountCmd::List => {
             let uuids: Vec<String> = accounts.accounts.iter().map(|a| a.uuid.clone()).collect();
             let store = (!uuids.is_empty()).then(account::store);
@@ -2243,7 +2274,9 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                         "authentication": status,
                     })).collect::<Vec<_>>(),
                     "sign_in_configured": account::client_id().is_some(),
+                    "elyby_sign_in_configured": account::ely::oauth::Config::load().is_ok(),
                     "owner": store.is_some_and(|store| accounts.has_owner(store)),
+                    "can_play": store.is_some_and(|store| accounts.can_play(store)),
                 }));
             } else if accounts.accounts.is_empty() {
                 println!(
