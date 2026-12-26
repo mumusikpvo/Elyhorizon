@@ -1,4 +1,4 @@
-name: Elyhorizon release
+name: ElyHorizon release
 
 on:
   push:
@@ -102,22 +102,22 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $folder = 'dist/Elyhorizon'
+          $folder = 'dist/ElyHorizon'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
           Copy-Item launcher/target/release/horizon-launcher.exe $folder
           Copy-Item target/release/horizon-client.exe $folder
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/elyby-account.md $folder
           Copy-Item packaging/windows/elyhorizon-readme.txt "$folder/README.txt"
-          $archive = "Elyhorizon-$env:VERSION-windows-x64.zip"
+          $archive = "ElyHorizon-$env:VERSION-windows-x64.zip"
           Compress-Archive -Path $folder -DestinationPath "dist/$archive"
           "### Windows x64 bundle: $archive" >> $env:GITHUB_STEP_SUMMARY
-      - name: Build Elyhorizon installer
+      - name: Build ElyHorizon installer
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
           if (!(Test-Path $compiler)) { throw 'Inno Setup 6 compiler is missing on this runner' }
-          $payload = (Resolve-Path dist/Elyhorizon).Path
+          $payload = (Resolve-Path dist/ElyHorizon).Path
           $output = (Resolve-Path dist).Path
           $numeric = ($env:VERSION -split '-')[0] + '.0'
           & $compiler "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" "/DPayloadDir=$payload" "/DBuildOutputDir=$output" packaging/windows/elyhorizon.iss
@@ -127,11 +127,11 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $installed = Join-Path $env:RUNNER_TEMP ('elyhorizon-install-' + [guid]::NewGuid().ToString('N'))
-          $setup = (Resolve-Path "dist/Elyhorizon-$env:VERSION-windows-x64-setup.exe").Path
+          $setup = (Resolve-Path "dist/ElyHorizon-$env:VERSION-windows-x64-setup.exe").Path
           $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/TASKS=', "/DIR=`"$installed`"") -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
           foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
-            $expected = (Get-FileHash "dist/Elyhorizon/$name" -Algorithm SHA256).Hash
+            $expected = (Get-FileHash "dist/ElyHorizon/$name" -Algorithm SHA256).Hash
             if ((Get-FileHash (Join-Path $installed $name) -Algorithm SHA256).Hash -ne $expected) {
               throw "Installer did not install the matching $name"
             }
@@ -233,28 +233,28 @@ jobs:
       - name: Package Linux archive and AppImage
         run: |
           set -euo pipefail
-          folder=dist/Elyhorizon
+          folder=dist/ElyHorizon
           mkdir -p "$folder"
           install -m755 launcher/target/release/horizon-launcher target/release/horizon-client "$folder/"
           cp LICENSE THIRD_PARTY_NOTICES.md docs/elyby-account.md "$folder/"
           cp packaging/linux/elyhorizon-readme.txt "$folder/README.txt"
-          tar -C dist -czf "dist/Elyhorizon-$VERSION-linux-x86_64.tar.gz" Elyhorizon
+          tar -C dist -czf "dist/ElyHorizon-$VERSION-linux-x86_64.tar.gz" ElyHorizon
           bash packaging/linux/appimage.sh launcher/target/release/horizon-launcher "$VERSION" dist target/release/horizon-client
       - name: Verify packaged Linux executables and embedded authentication
         run: |
           set -euo pipefail
           extracted=$(mktemp -d)
-          tar -xzf "dist/Elyhorizon-$VERSION-linux-x86_64.tar.gz" -C "$extracted"
+          tar -xzf "dist/ElyHorizon-$VERSION-linux-x86_64.tar.gz" -C "$extracted"
           for binary in horizon-launcher horizon-client; do
-            cmp "dist/Elyhorizon/$binary" "$extracted/Elyhorizon/$binary"
+            cmp "dist/ElyHorizon/$binary" "$extracted/ElyHorizon/$binary"
           done
-          "$extracted/Elyhorizon/horizon-launcher" --version
-          "$extracted/Elyhorizon/horizon-client" --help > /dev/null
-          image="$PWD/dist/Elyhorizon-$VERSION-linux-x86_64.AppImage"
+          "$extracted/ElyHorizon/horizon-launcher" --version
+          "$extracted/ElyHorizon/horizon-client" --help > /dev/null
+          image="$PWD/dist/ElyHorizon-$VERSION-linux-x86_64.AppImage"
           expected="$HORIZON_ELY_CLIENT_ID"
           unset HORIZON_ELY_CLIENT_ID HORIZON_ELY_CLIENT_SECRET HORIZON_ELY_REDIRECT_URI
           export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
-          "$extracted/Elyhorizon/horizon-launcher" --json account ely-status > archive-auth.json
+          "$extracted/ElyHorizon/horizon-launcher" --json account ely-status > archive-auth.json
           "$image" --appimage-extract-and-run --json account ely-status > appimage-auth.json
           for result in archive-auth.json appimage-auth.json; do
             jq -e --arg id "$expected" '.client_id == $id and .bundled_client_id == $id and .flow == "authorization_code_pkce" and .client_secret_required == false' "$result"
@@ -266,7 +266,7 @@ jobs:
           cp target/release/horizon-client "$extracted/patched-client"
           patchelf --set-rpath '$ORIGIN/../lib' "$extracted/patched-client"
           cmp "$extracted/patched-client" "$appdir/squashfs-root/usr/bin/horizon-client"
-          python tools/check_launcher_package.py --launcher "$extracted/Elyhorizon/horizon-launcher" --client "$extracted/Elyhorizon/horizon-client" --client-id "$expected"
+          python tools/check_launcher_package.py --launcher "$extracted/ElyHorizon/horizon-launcher" --client "$extracted/ElyHorizon/horizon-client" --client-id "$expected"
           python tools/check_launcher_package.py --launcher "$image" --appimage --client "$appdir/squashfs-root/usr/bin/horizon-client" --client-id "$expected"
       - name: Check AppImage startup on Arch Linux
         run: |
@@ -280,7 +280,7 @@ jobs:
               export "$key=$scratch/$key"
             done
             export HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
-            image="/dist/Elyhorizon-$VERSION-linux-x86_64.AppImage"
+            image="/dist/ElyHorizon-$VERSION-linux-x86_64.AppImage"
             "$image" --appimage-extract-and-run --version
             "$image" --appimage-extract-and-run --json account ely-status > "$scratch/auth.json"
             jq -e --arg id "$EXPECTED_CLIENT_ID" ".bundled_client_id == \$id and .flow == \"authorization_code_pkce\" and .client_secret_required == false" "$scratch/auth.json"
@@ -371,31 +371,31 @@ jobs:
             others=$(otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' || true)
             [[ -z "$others" ]] || { echo "::error::$binary links non-system libraries: $others"; exit 1; }
           done
-      - name: Package Elyhorizon app, ZIP and DMG
+      - name: Package ElyHorizon app, ZIP and DMG
         run: bash packaging/macos/elyhorizon.sh launcher/target/release/horizon-launcher target/release/horizon-client "$VERSION" dist '${{ matrix.arch }}'
       - name: Verify mounted installer and embedded authentication
         run: |
           set -euo pipefail
-          base="Elyhorizon-$VERSION-macos-${{ matrix.arch }}"
+          base="ElyHorizon-$VERSION-macos-${{ matrix.arch }}"
           extracted=$(mktemp -d)
           ditto -x -k "dist/$base.zip" "$extracted"
-          codesign --verify --deep --strict "$extracted/Elyhorizon.app"
+          codesign --verify --deep --strict "$extracted/ElyHorizon.app"
           mountpoint=$(mktemp -d)
           hdiutil attach "dist/$base.dmg" -mountpoint "$mountpoint" -nobrowse -readonly
           trap 'hdiutil detach "$mountpoint"' EXIT
           installed=$(mktemp -d)
-          ditto "$mountpoint/Elyhorizon.app" "$installed/Elyhorizon.app"
-          codesign --verify --deep --strict "$installed/Elyhorizon.app"
+          ditto "$mountpoint/ElyHorizon.app" "$installed/ElyHorizon.app"
+          codesign --verify --deep --strict "$installed/ElyHorizon.app"
           for binary in horizon-launcher horizon-client; do
-            cmp "$extracted/Elyhorizon.app/Contents/MacOS/$binary" "$installed/Elyhorizon.app/Contents/MacOS/$binary"
+            cmp "$extracted/ElyHorizon.app/Contents/MacOS/$binary" "$installed/ElyHorizon.app/Contents/MacOS/$binary"
           done
           expected="$HORIZON_ELY_CLIENT_ID"
           unset HORIZON_ELY_CLIENT_ID HORIZON_ELY_CLIENT_SECRET HORIZON_ELY_REDIRECT_URI
           export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
-          "$installed/Elyhorizon.app/Contents/MacOS/horizon-launcher" --json account ely-status > macos-auth.json
+          "$installed/ElyHorizon.app/Contents/MacOS/horizon-launcher" --json account ely-status > macos-auth.json
           jq -e --arg id "$expected" '.client_id == $id and .bundled_client_id == $id and .flow == "authorization_code_pkce" and .client_secret_required == false' macos-auth.json
-          "$installed/Elyhorizon.app/Contents/MacOS/horizon-client" --help > /dev/null
-          python tools/check_launcher_package.py --launcher "$installed/Elyhorizon.app/Contents/MacOS/horizon-launcher" --client "$installed/Elyhorizon.app/Contents/MacOS/horizon-client" --client-id "$expected"
+          "$installed/ElyHorizon.app/Contents/MacOS/horizon-client" --help > /dev/null
+          python tools/check_launcher_package.py --launcher "$installed/ElyHorizon.app/Contents/MacOS/horizon-launcher" --client "$installed/ElyHorizon.app/Contents/MacOS/horizon-client" --client-id "$expected"
       - name: Checksum macOS release files
         run: |
           cd dist
@@ -462,12 +462,12 @@ jobs:
           set -euo pipefail
           cat > notes.md <<'NOTES'
           Windows x64: download the windows-x64-setup.exe installer and run it.
-          The installer installs Elyhorizon for your Windows account, adds a Start menu shortcut,
+          The installer installs ElyHorizon for your Windows account, adds a Start menu shortcut,
           and includes both the launcher and matching Horizon client. Administrator access is not required.
           A portable ZIP is also available; extract it and keep both executables together.
           Linux x86_64: download the AppImage, make it executable, and run it.
           A tar.gz containing the launcher and matching client is also available.
-          macOS: choose arm64 for Apple Silicon or x64 for Intel; open the DMG and drag Elyhorizon into Applications.
+          macOS: choose arm64 for Apple Silicon or x64 for Intel; open the DMG and drag ElyHorizon into Applications.
           Mac apps are ad hoc signed, not Apple-notarized; macOS may require explicit approval to open them.
 
           Includes the matching Horizon client with Ely.by account and skin support.
@@ -477,5 +477,5 @@ jobs:
           options=(--latest=false)
           if [[ "$VERSION" == *-* ]]; then options+=(--prerelease); fi
           gh release create "$TAG" dist/*.zip dist/*-setup.exe dist/*.tar.gz dist/*.AppImage dist/*.dmg dist/SHA256SUMS --verify-tag \
-            --title "Elyhorizon $VERSION" --notes-file notes.md --draft "${options[@]}"
+            --title "ElyHorizon $VERSION" --notes-file notes.md --draft "${options[@]}"
           gh release edit "$TAG" --draft=false "${options[@]}"
