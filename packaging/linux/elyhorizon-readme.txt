@@ -1,8 +1,8 @@
-Elyhorizon for Linux x86_64
+ElyHorizon for Linux x86_64
 
-Recommended: download the Elyhorizon AppImage, make it executable, and run it:
-  chmod +x Elyhorizon-<version>-linux-x86_64.AppImage
-  ./Elyhorizon-<version>-linux-x86_64.AppImage
+Recommended: download the ElyHorizon AppImage, make it executable, and run it:
+  chmod +x ElyHorizon-<version>-linux-x86_64.AppImage
+  ./ElyHorizon-<version>-linux-x86_64.AppImage
 
 If FUSE is unavailable, add --appimage-extract-and-run to the launch command.
 The AppImage includes both the launcher and its matching Horizon client.
