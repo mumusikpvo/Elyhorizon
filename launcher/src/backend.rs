@@ -2699,8 +2699,8 @@ pub fn java_game(
     )
 }
 
-/// What [`download_for_owner`] does with a fresh provider authorization: official game files
-/// are fetched only after Microsoft ownership or a successful Ely.by refresh.
+/// What [`download_for_owner`] does with a fresh Microsoft ownership check: official game files
+/// are fetched only for an account that owns Minecraft: Java Edition.
 fn download_for(
     pins: &sources::Pins,
     dir: &Path,
@@ -6352,8 +6352,8 @@ mod tests {
              MultiMC, the Modrinth App, ATLauncher, GDLauncher or Dawn Client, then prepare again.\
              \n  • Or choose the folder where your launcher keeps Minecraft 26.3 (Minecraft \
              folder › Choose… in the launcher, --minecraft on the command line).\
-             \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition or an Ely.by \
-             account to download 26.3."
+             \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition  \
+             to download 26.3 from Mojang."
         );
         let no_owner = || Ok(account::Launch::default());
         for (pass, signed_in) in [
