@@ -3416,6 +3416,7 @@ fn accept_sign_in(
 #[derive(Clone, Debug, PartialEq)]
 pub enum SignInState {
     Starting,
+    ElyStarting,
     /// Waiting for the player at `verification_uri` with `user_code`.
     Code(DeviceCode),
     /// The Ely.by authorization page; the window opens it once when this state arrives.
@@ -3438,7 +3439,7 @@ impl SignIn {
     /// Ely.by's public Desktop OAuth flow (PKCE; no password or client secret in the launcher).
     pub fn start_ely(expected: Option<Account>) -> Self {
         use std::sync::atomic::Ordering;
-        let state = std::sync::Arc::new(Mutex::new(SignInState::Starting));
+        let state = std::sync::Arc::new(Mutex::new(SignInState::ElyStarting));
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (thread_state, thread_cancel) = (state.clone(), cancel.clone());
         std::thread::spawn(move || {
