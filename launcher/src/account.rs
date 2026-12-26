@@ -3274,7 +3274,7 @@ pub fn launch_for_game(
             .ok_or_else(|| NoOwner { keyring: Some(crate::i18n::tr(ely::EXPIRED).to_owned()) })?;
         return match ely::refresh(&account, secrets) {
             Check::Owns(renewed, secrets) => {
-                store.set(&renewed.uuid, &serde_json::to_string(&secrets).map_err(|keyring| NoOwner { keyring: Some(keyring) })?)
+                store.set(&renewed.uuid, &serde_json::to_string(&secrets).map_err(|error| NoOwner { keyring: Some(error.to_string()) })?)
                     .map_err(|keyring| NoOwner { keyring: Some(keyring) })?;
                 accounts.update(renewed.clone());
                 Ok(Launch { session: Some((renewed, secrets)), ..Launch::default() })
@@ -3855,10 +3855,12 @@ fn java_player_with(
         .or(pass.owner)
         .or_else(kept)
         .ok_or_else(|| NoOwner::default().to_string())?;
+    let ely = account.is_ely();
+    let uuid = account.profile_uuid().to_owned();
     Ok(crate::java_launch::Player {
-        ely: account.is_ely(),
+        ely,
         name: account.name,
-        uuid: account.profile_uuid().to_owned(),
+        uuid,
         token: secrets.minecraft_token,
         xuid: secrets.xuid.unwrap_or_default(),
     })
