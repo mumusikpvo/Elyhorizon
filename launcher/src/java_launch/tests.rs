@@ -104,6 +104,22 @@ fn a_modern_version_gets_its_rules_placeholders_and_classpath() {
     assert_eq!(a[at("--assetIndex") + 1], "19");
     assert_eq!(a[at("--gameDir") + 1], game.to_string_lossy());
     assert_eq!(a[at("--userType") + 1], "msa");
+    let ely = Player { ely: true, ..player() };
+    let ely_launch = Launch {
+        minecraft: &mc,
+        game_dir: &game,
+        natives: &natives,
+        java: &java,
+        memory_mb: 6144,
+        jvm_args: &extra,
+        player: &ely,
+        os: "osx",
+        window: None,
+        server: None,
+    };
+    let ely_args = args(&command(&modern(), &ely_launch).unwrap());
+    let ely_user_type = ely_args.iter().position(|x| x == "--userType").unwrap();
+    assert_eq!(ely_args[ely_user_type + 1], "mojang");
     // Features are off: no demo, no custom size.
     assert!(!a.iter().any(|x| x == "--demo" || x == "--width"));
     let sep = if cfg!(windows) { ";" } else { ":" };
