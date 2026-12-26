@@ -583,7 +583,8 @@ pub fn is_game_tag(tag: &str) -> bool {
 
 /// The launcher version in a `launcher@X.Y.Z` (or `launcher-vX.Y.Z`) tag, or None for any other tag.
 pub fn launcher_version(tag: &str) -> Option<&str> {
-    tag.strip_prefix(LAUNCHER_TAG_PREFIX)
+    tag.strip_prefix("elyhorizon-v")
+        .or_else(|| tag.strip_prefix(LAUNCHER_TAG_PREFIX))
         .or_else(|| tag.strip_prefix(OLD_LAUNCHER_TAG_PREFIX))
         .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
 }
@@ -4413,6 +4414,10 @@ pub fn launcher_update(releases: &[Release]) -> Option<Release> {
 }
 
 fn launcher_update_from(releases: &[Release], own: &str) -> Option<Release> {
+    // An ElyHorizon build must never replace itself with the upstream Horizon distribution.
+    if own.starts_with("elyhorizon-v") {
+        return None;
+    }
     releases
         .iter()
         .find(|r| r.asset.is_some())
