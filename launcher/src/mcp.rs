@@ -271,7 +271,7 @@ impl Session {
             "account_list" => {
                 let accounts = Accounts::load();
                 let sign_in = self.sign_in.as_ref().map(|s| match s.state() {
-                    SignInState::Starting => json!({ "state": "starting" }),
+                    SignInState::Starting | SignInState::ElyStarting => json!({ "state": "starting" }),
                     SignInState::Working(phase) => json!({ "state": "working", "phase": phase }),
                     SignInState::Code(c) => json!({ "state": "waiting for the player", "link": c.verification_uri, "code": c.user_code }),
                     SignInState::Browser(url) => json!({ "state": "waiting for Ely.by browser approval", "link": url }),
