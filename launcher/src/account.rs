@@ -3799,7 +3799,7 @@ fn java_player_with(
     store: &dyn SecretStore,
     accounts: &mut Accounts,
 ) -> Result<crate::java_launch::Player, String> {
-    let pass = launch(ep, client_id, store, accounts).map_err(|e| e.to_string())?;
+    let pass = launch_for_game(ep, client_id, store, accounts).map_err(|e| e.to_string())?;
     let kept = || {
         let order = accounts.selected().into_iter().chain(&accounts.accounts);
         order
@@ -3812,8 +3812,9 @@ fn java_player_with(
         .or_else(kept)
         .ok_or_else(|| NoOwner::default().to_string())?;
     Ok(crate::java_launch::Player {
+        ely: account.is_ely(),
         name: account.name,
-        uuid: account.uuid,
+        uuid: account.profile_uuid().to_owned(),
         token: secrets.minecraft_token,
         xuid: secrets.xuid.unwrap_or_default(),
     })
