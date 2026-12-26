@@ -64,6 +64,7 @@ mod jar_launch;
 mod language_page;
 mod launch_page;
 mod line_edit;
+mod login_focus;
 mod location_page;
 mod markdown;
 mod mcp;
