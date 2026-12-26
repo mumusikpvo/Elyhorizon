@@ -2565,7 +2565,7 @@ fn download_for_owner(
     let mut accounts = account::Accounts::load();
     // Any account that owns the game may download it, not only the one that plays; a kept
     // trusted answer lets Play start but does not authorize a download, so ask afresh.
-    let pass = account::launch_for_download(
+    let pass = account::launch_fresh(
         &account::Endpoints::live(),
         account::client_id().as_deref(),
         account::store(),
@@ -2574,7 +2574,7 @@ fn download_for_owner(
     if let Err(e) = accounts.save_renewed() {
         log(format!("Horizon: the accounts are not saved: {e}"));
     }
-    let verified = pass.as_ref().is_ok_and(|pass| pass.download_name().is_some());
+    let verified = matches!(pass, Ok(account::Launch { owner: Some(_), .. }));
     let signed_in = !accounts.accounts.is_empty();
     match download_for(pins, dir, pass, signed_in, fetch, cancel, log) {
         Ok(()) => OwnerDownload::Ok,
@@ -2712,10 +2712,13 @@ fn download_for(
 ) -> Result<(), String> {
     let v = &pins.version;
     match pass {
-        Ok(pass) if pass.download_name().is_some() => {
-            let name = pass.download_name().expect("checked download authorization").to_owned();
+        Ok(account::Launch {
+            owner: Some((owner, _)),
+            ..
+        }) => {
+            let name = owner.name;
             log(format!(
-                "{name} authenticated: downloading {v} from official Minecraft servers"
+                "{name} owns Minecraft: downloading {v} from Mojang"
             ));
             let os = match sources::Os::current() {
                 sources::Os::Linux => "linux",
@@ -2726,22 +2729,23 @@ fn download_for(
                 format!("\n  • Horizon tried to download {v} from Mojang for {name}, but: {e}")
             })
         }
+        // An owner by its last answer, who can't be asked now.
         Ok(pass) => Err(format!(
-            "\n  • Downloading {v} requires a fresh online sign-in. {}",
-            pass.offline.unwrap_or_else(|| "The selected account could not be checked.".into())
+            "\n  • Downloading {v} from Mojang needs your Microsoft account, which could not be \
+             checked: {}",
+            pass.offline.unwrap_or_default()
         )),
-        Err(refused) if refused.keyring.is_some() => Err(refused.keyring.unwrap()),
         Err(_) if signed_in => Err(
-            "\n  • No signed-in account could freshly authorize downloading Minecraft: Java Edition."
+            "\n  • No signed-in account owns Minecraft: Java Edition, so Horizon can't download it."
                 .into(),
         ),
         Err(_) => Err(crate::i18n::trf(
-            "\n  • Sign in with a Microsoft account that owns Minecraft: Java Edition or an Ely.by account to download {version}.",
+            "\n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download \
+             {version} from Mojang.",
             &[("version", v)],
         )),
     }
 }
-
 /// The folder of the Microsoft Store's Minecraft Launcher (the one Windows offers, and the Xbox
 /// app's) under `local`, `%LOCALAPPDATA%`. Its game files are in `%APPDATA%\.minecraft` like the
 /// other launcher's, but the Java it downloads is in this folder's `runtime`, so a preparation
@@ -6362,32 +6366,7 @@ mod tests {
         assert!(asked.lock().unwrap().is_empty());
         assert!(!dir.exists());
 
-        // A freshly checked Ely.by session can fetch public game files, but a session used
-        // offline cannot authorize a download.
-        let ely_account = account::Account {
-            uuid: "ely:ffc8fdc95824509e8a57c99b940fb996".into(),
-            name: "ElyPlayer".into(),
-            skin: None,
-            cape: None,
-        };
-        let ely_secrets: account::Secrets = serde_json::from_str(
-            r#"{"ely":true,"refresh_token":"r","minecraft_token":"t","minecraft_expires_at":9999999999,"owns":false}"#,
-        ).unwrap();
-        let fresh_ely = Ok(account::Launch {
-            session: Some((ely_account.clone(), ely_secrets.clone())),
-            ..Default::default()
-        });
-        assert!(download_for(&pins, &dir, fresh_ely, true, &fetch, &cancel, &log).is_err());
-        assert!(!asked.lock().unwrap().is_empty(), "fresh Ely.by authorization reaches Mojang");
-        asked.lock().unwrap().clear();
-        let offline_ely = Ok(account::Launch {
-            session: Some((ely_account, ely_secrets)),
-            offline: Some("Ely.by is unavailable".into()),
-            ..Default::default()
-        });
-        assert!(download_for(&pins, &dir, offline_ely, true, &fetch, &cancel, &log).is_err());
-        assert!(asked.lock().unwrap().is_empty(), "offline sessions never authorize downloads");
-        // A Microsoft owner: Mojang is asked (and the download fails here, without network).
+        // An owner: Mojang is asked (and the download fails here, without network).
         let owner = account::Account {
             uuid: "069a79f444e94726a5befca90e38aaf5".into(),
             name: "Notch".into(),
@@ -6453,8 +6432,8 @@ mod tests {
             &backend[start..start + backend[start + 1..].find("\n}\n").unwrap()]
         };
         assert!(body("download_for").contains("mojang::download_http("));
-        assert!(body("download_for_owner").contains("account::launch_for_download("));
-        assert!(!body("download_for_owner").contains("account::launch_fresh("));
+        assert!(body("download_for_owner").contains("account::launch_fresh("));
+        assert!(!body("download_for_owner").contains("launch_for_game("));
         // `download_for` is defined once and called once, by `download_for_owner`.
         assert_eq!(backend.matches("download_for(").count(), 2);
         assert!(body("download_for_owner").contains("download_for("));
