@@ -1232,9 +1232,10 @@ impl Launcher {
 
     /// Add an Ely.by account through its public browser OAuth flow.
     pub(crate) fn start_ely_sign_in(&mut self) {
+        let expected = self.sign_in_target.clone().filter(account::Account::is_ely);
         self.cancel_sign_in();
-        self.sign_in = Some(SignIn::start_ely());
-        self.sign_in_target = None;
+        self.sign_in_target = expected.clone();
+        self.sign_in = Some(SignIn::start_ely(expected));
         self.sign_in_state = Some(SignInState::Starting);
     }
 
