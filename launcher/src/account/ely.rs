@@ -437,6 +437,8 @@ mod tests {
         accounts.add(&store, ely.clone(), &secrets).unwrap();
         assert_eq!(accounts.accounts.len(), 2);
         assert_eq!(accounts.selected(), Some(&ely));
+        assert!(accounts.can_play(&store));
+        assert!(!accounts.has_owner(&store));
         assert_eq!(accounts.find(&format!("ely:{UUID}")), Some(&ely));
         accounts.accounts.swap(0, 1);
         assert_eq!(accounts.find(UUID), Some(&microsoft));
