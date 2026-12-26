@@ -2553,8 +2553,8 @@ fn preparer_binary(dir: &Path) -> Option<PathBuf> {
     binary.is_file().then_some(binary)
 }
 
-/// Downloads the pinned version from Mojang after fresh Microsoft ownership or Ely.by
-/// authorization, else says what signing in would do, as the last line of the not-found error.
+/// Downloads the pinned version from Mojang after fresh Microsoft ownership, else says what
+/// signing in would do, as the last line of the not-found error.
 fn download_for_owner(
     pins: &sources::Pins,
     dir: &Path,
