@@ -3436,7 +3436,7 @@ impl SignIn {
     }
 
     /// Ely.by's public Desktop OAuth flow (PKCE; no password or client secret in the launcher).
-    pub fn start_ely() -> Self {
+    pub fn start_ely(expected: Option<Account>) -> Self {
         use std::sync::atomic::Ordering;
         let state = std::sync::Arc::new(Mutex::new(SignInState::Starting));
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3446,11 +3446,21 @@ impl SignIn {
             let result = (|| {
                 let config = ely::oauth::Config::load()?;
                 let flow = ely::oauth::BrowserFlow::new(config)?;
-                set(SignInState::Browser(flow.authorization_url(None)));
+                set(SignInState::Browser(flow.authorization_url(expected.as_ref())));
                 flow.finish(&|| thread_cancel.load(Ordering::Relaxed), |account, secrets| {
+                    set(SignInState::Working(session::Phase::Saving));
                     let store = store();
+                    let _operation = session::lock(store)?;
                     let mut accounts = Accounts::load();
-                    accounts.add(store, account.clone(), &secrets)?;
+                    accept_sign_in(
+                        &mut accounts,
+                        store,
+                        expected.as_ref(),
+                        account.clone(),
+                        &secrets,
+                        &|| thread_cancel.load(Ordering::Relaxed),
+                        &|_| {},
+                    )?;
                     accounts.save()?;
                     Ok(account)
                 })
