@@ -729,7 +729,7 @@ pub fn own_textures(session: &AuthSession) -> Option<crate::skins::Textures> {
         let value = profile.get("properties")?.as_array()?.iter()
             .find(|property| property.get("name").and_then(|v| v.as_str()) == Some("textures"))?
             .get("value")?.as_str()?;
-        return Some(crate::skins::unpack(value, crate::skins::Signature::Unsigned, &crate::skins::ELY_TEXTURE_URIS));
+        return Some(crate::skins::unpack(value, crate::skins::Signature::Unsigned, crate::skins::texture_uris()));
     }
     let response = agent()
         .get(MINECRAFT_PROFILE)
