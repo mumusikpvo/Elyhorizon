@@ -2700,8 +2700,8 @@ pub fn java_game(
     )
 }
 
-/// What [`download_for_owner`] does with the owner gate's answer: Mojang's files only for its
-/// `owner`, an account the services said owns the game just now.
+/// What [`download_for_owner`] does with a fresh provider authorization: official game files
+/// are fetched only after Microsoft ownership or a successful Ely.by refresh.
 fn download_for(
     pins: &sources::Pins,
     dir: &Path,
