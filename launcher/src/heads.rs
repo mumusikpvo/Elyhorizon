@@ -206,11 +206,16 @@ fn profile_face_with(
         .skin
         .as_ref()
         .map(|(url, _)| url.clone())
-        .or_else(|| session_skin(&account.uuid, cache, fetch));
+        .or_else(|| session_skin(account.profile_uuid(), cache, fetch));
     if let Some(url) = &url {
         // Public Minecraft texture URLs only, fetched over https whatever scheme the session
         // server answered with; never send credentials to a skin host.
-        if let Some(url) = https_texture(url) {
+        let url = if account.is_ely() && crate::account::ely::texture_url(url) {
+            Some(url.clone())
+        } else {
+            https_texture(url)
+        };
+        if let Some(url) = url {
             let file = cache.join(format!("{:x}.png", Sha1::digest(url.as_bytes())));
             if let Some(face) = std::fs::read(&file)
                 .ok()
@@ -228,7 +233,7 @@ fn profile_face_with(
             }
         }
     }
-    default_face(resources, &account.uuid)
+    default_face(resources, account.profile_uuid())
 }
 
 #[cfg(test)]
