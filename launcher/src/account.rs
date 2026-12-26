@@ -3013,6 +3013,37 @@ pub struct Launch {
     pub recheck: Option<String>,
 }
 
+impl Launch {
+    /// A fresh provider authorization permits automatic game-file installation. A remembered
+    /// session or an offline Ely.by token is enough to play, never enough to download.
+    pub(crate) fn download_name(&self) -> Option<&str> {
+        if let Some((account, _)) = &self.owner {
+            return Some(&account.name);
+        }
+        self.session
+            .as_ref()
+            .filter(|(account, secrets)| {
+                account.is_ely() && secrets.ely && !secrets.sign_in_required && self.offline.is_none()
+            })
+            .map(|(account, _)| account.name.as_str())
+    }
+}
+
+/// A fresh provider check for game-file downloads. Microsoft ownership is required as usual;
+/// Ely.by can authorize a download only when its selected session was refreshed successfully now.
+pub fn launch_for_download(
+    ep: &Endpoints,
+    client_id: Option<&str>,
+    store: &dyn SecretStore,
+    accounts: &mut Accounts,
+) -> Result<Launch, NoOwner> {
+    if accounts.selected().is_some_and(Account::is_ely) {
+        launch_for_game(ep, client_id, store, accounts)
+    } else {
+        launch_fresh(ep, client_id, store, accounts)
+    }
+}
+
 /// Renewed sign-ins the keychain refused to keep since the last showing, for
 /// the window or the terminal to show once. Accumulated, not replaced: one
 /// launch can fail to save several accounts (the selected, then partners).
@@ -3109,6 +3140,11 @@ fn launch_inner(
     let mut owned = false;
     let mut unreadable = None;
     for account in order {
+        // Ely.by accounts are handled by launch_for_game/launch_for_download; they are not
+        // Microsoft ownership candidates and must not be queried as part of that gate.
+        if account.is_ely() {
+            continue;
+        }
         if owned {
             break;
         }
@@ -3241,8 +3277,13 @@ pub fn launch_for_game(
                 Ok(Launch { session: Some((renewed, secrets)), ..Launch::default() })
             }
             Check::NoAnswer(message, secrets) => {
-                let _ = store.set(&account.uuid, &serde_json::to_string(&secrets).unwrap_or_default());
-                Err(NoOwner { keyring: Some(message) })
+                store.set(&account.uuid, &serde_json::to_string(&secrets).map_err(|e| NoOwner { keyring: Some(e.to_string()) })?)
+                    .map_err(|e| NoOwner { keyring: Some(e) })?;
+                if secrets.sign_in_required {
+                    Err(NoOwner { keyring: Some(message) })
+                } else {
+                    Ok(Launch { session: Some((account, secrets)), offline: Some(message), ..Launch::default() })
+                }
             }
             Check::DoesNot(_) | Check::Trusted(_, _) => Err(NoOwner {
                 keyring: Some(crate::i18n::tr(ely::EXPIRED).to_owned()),
