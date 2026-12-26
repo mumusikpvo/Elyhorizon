@@ -39,6 +39,10 @@ impl Launcher {
         let t = self.theme;
         let n = t.night;
         let configured = account::client_id().is_some();
+        let sign_in_busy = matches!(
+            &self.sign_in_state,
+            Some(SignInState::Starting | SignInState::ElyStarting | SignInState::Browser(_) | SignInState::Working(_) | SignInState::Code(_))
+        );
         let error = match &self.sign_in_state {
             Some(SignInState::Done(Err(e))) => self.sign_in_error(e),
             _ => String::new(),
@@ -236,14 +240,16 @@ impl Launcher {
             .gap(px(10.))
             .mt(px(14.))
             .children(main)
-            .child(
-                shell::action("owner-ely-sign-in", shell::Action::Quiet, &t)
-                    .child(shell::label(tr("Sign in with Ely.by")))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.start_ely_sign_in();
-                        cx.notify();
-                    })),
-            )
+            .when(!sign_in_busy, |d| {
+                d.child(
+                    shell::action("owner-ely-sign-in", shell::Action::Quiet, &t)
+                        .child(shell::label(tr("Sign in with Ely.by")))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.start_ely_sign_in();
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 shell::action("owner-later", shell::Action::Quiet, &t)
                     .child(shell::label(tr("Not now").to_string()))
@@ -521,15 +527,17 @@ impl Launcher {
                 .gap(px(8.))
                 .mt(px(24.))
                 .children(main)
-                .child(
-                    ui::button("owner-ely-sign-in".into(), tr("Sign in with Ely.by").into(), Kind::Ghost, &t)
-                        .h(px(44.))
-                        .px(px(16.))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.start_ely_sign_in();
-                            cx.notify();
-                        })),
-                )
+                .when(!sign_in_busy, |d| {
+                    d.child(
+                        ui::button("owner-ely-sign-in".into(), tr("Sign in with Ely.by").into(), Kind::Ghost, &t)
+                            .h(px(44.))
+                            .px(px(16.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.start_ely_sign_in();
+                                cx.notify();
+                            })),
+                    )
+                })
                 .child(later),
         );
         if matches!(state, Shown::Code(..)) {
