@@ -18,6 +18,11 @@ impl Aside {
             stepped: None,
         }
     }
+
+    /// The existing launcher window to restore after a successful external browser login.
+    pub(super) fn window_for_login(&self) -> AnyWindowHandle {
+        self.window
+    }
 }
 
 impl Launcher {
