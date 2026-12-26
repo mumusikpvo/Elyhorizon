@@ -31,5 +31,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev libssl-dev pkg-config
       - name: Test launcher account flows (Microsoft and Ely.by)
         run: cargo test --manifest-path launcher/Cargo.toml --locked --lib --bins
-      - name: Test game authentication and texture handling
+      - name: Test game authentication
         run: cargo test --locked -p horizon-client-render --no-default-features --lib auth::tests
+      - name: Test Ely.by skin texture allowlist
+        run: cargo test --locked -p horizon-client-render --no-default-features --lib skins::tests
+      - name: Test native client session handoff code
+        run: cargo test --locked -p horizon-client --lib game::runtime::launch_options::tests
