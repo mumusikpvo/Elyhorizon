@@ -3407,6 +3407,8 @@ pub enum SignInState {
     Starting,
     /// Waiting for the player at `verification_uri` with `user_code`.
     Code(DeviceCode),
+    /// The Ely.by authorization page; the window opens it once when this state arrives.
+    Browser(String),
     Working(session::Phase),
     Done(Result<Account, String>),
 }
@@ -3420,6 +3422,31 @@ pub struct SignIn {
 impl SignIn {
     pub fn start() -> Self {
         Self::start_expected(None)
+    }
+
+    /// Ely.by's public Desktop OAuth flow (PKCE; no password or client secret in the launcher).
+    pub fn start_ely() -> Self {
+        use std::sync::atomic::Ordering;
+        let state = std::sync::Arc::new(Mutex::new(SignInState::Starting));
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (thread_state, thread_cancel) = (state.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let set = |s| *thread_state.lock().unwrap_or_else(|e| e.into_inner()) = s;
+            let result = (|| {
+                let config = ely::oauth::Config::load()?;
+                let flow = ely::oauth::BrowserFlow::new(config)?;
+                set(SignInState::Browser(flow.authorization_url(None)));
+                flow.finish(&|| thread_cancel.load(Ordering::Relaxed), |account, secrets| {
+                    let store = store();
+                    let mut accounts = Accounts::load();
+                    accounts.add(store, account.clone(), &secrets)?;
+                    accounts.save()?;
+                    Ok(account)
+                })
+            })();
+            set(SignInState::Done(result));
+        });
+        Self { state, cancel }
     }
 
     /// Restore this exact Minecraft identity without changing who currently plays.
