@@ -99,9 +99,9 @@ pub fn launcher_entry(exe: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=Horizon\n\
+         Name=ElyHorizon\n\
          GenericName=Game launcher\n\
-         Comment=Install, prepare and play Horizon, Minecraft: Java Edition {minecraft} rewritten in Rust\n\
+         Comment=Install, prepare and play ElyHorizon, a Rust Minecraft: Java Edition client\n\
          Exec={}\n\
          TryExec={}\n\
          Icon=horizon\n\
@@ -237,7 +237,7 @@ fn has_broken_percent_exec(entry: &str) -> bool {
             }
         }
     }
-    name == Some("Horizon")
+    matches!(name, Some("Horizon" | "ElyHorizon"))
         && exec.is_some_and(|e| {
             !e.starts_with(PERCENT_EXEC_PREFIX)
                 && unquote_exec_first_word(e).is_some_and(|argv0| argv0.contains('%'))
