@@ -935,11 +935,7 @@ impl Launcher {
                 let result = account::session_for_game(&backend::game_home()).map(Some);
                 match &result {
                     Ok(_) => steps.end(),
-                    Err(refused) => steps.fail(if refused.keyring.is_some() {
-                        backend::PlayStepFailure::Keyring
-                    } else {
-                        backend::PlayStepFailure::Account
-                    }),
+                    Err(_) => steps.fail(backend::PlayStepFailure::Account),
                 }
                 result
             };

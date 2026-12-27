@@ -1333,14 +1333,8 @@ pub fn run() -> Option<i32> {
 }
 
 #[cfg(target_os = "linux")]
-fn steam_refusal(refused: account::NoOwner) -> String {
-    match refused.keyring {
-        Some(why) => format!(
-            "{why} {}",
-            tr("For keyring errors, unlock the keyring in Desktop Mode and check Settings → Accounts before trying again.")
-        ),
-        None => refused.in_window(),
-    }
+fn steam_refusal(refused: String) -> String {
+    refused
 }
 
 /// The GUI takes over when direct Play fails and Steam hides stderr.
@@ -1794,18 +1788,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                 return played.map_err(explain);
             }
             // Who plays this launch only.
-            let who = match account {
-                Some(who) => Some(
-                    Accounts::load()
-                        .find(&who)
-                        .ok_or_else(|| {
-                            format!("No signed-in account {who}. See `horizon-launcher account`.")
-                        })?
-                        .uuid
-                        .clone(),
-                ),
-                None => None,
-            };
+            let who = account;
             if version.is_none() {
                 held_update::start_line(&instance)
                     .iter()
@@ -4117,18 +4100,9 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn steam_explains_only_a_keyring_failure_with_the_storage_option() {
-        let missing = account::NoOwner { keyring: None };
-        let window = missing.in_window();
-        assert_eq!(steam_refusal(missing), window);
-        let away = account::NoOwner {
-            keyring: Some("wallet unavailable".into()),
-        };
-        let message = steam_refusal(away);
-        assert!(message.starts_with("wallet unavailable "));
-        assert!(message.contains(tr(
-            "For keyring errors, unlock the keyring in Desktop Mode and check Settings → Accounts before trying again."
-        )));
+    fn steam_preserves_the_selected_identity_error() {
+        let message = "Sign in with Ely.by first.".to_string();
+        assert_eq!(steam_refusal(message.clone()), message);
     }
 
     #[test]

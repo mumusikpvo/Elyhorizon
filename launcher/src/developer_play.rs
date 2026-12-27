@@ -29,7 +29,7 @@ pub(crate) struct Ready {
 /// keeps goes in `found`. An error is what the window says instead of starting.
 pub(crate) fn command(
     plan: Plan,
-    session: std::result::Result<Option<account::GameSession>, account::NoOwner>,
+    session: std::result::Result<Option<account::GameSession>, String>,
     found: &mut PlayFound,
 ) -> Result<Ready, String> {
     let Plan {
@@ -42,13 +42,7 @@ pub(crate) fn command(
     let mut cmd = backend::client_command(&tag);
     let pass = match session {
         Ok(pass) => pass,
-        Err(refused) => {
-            // A keyring that didn't answer isn't a missing owner (#12179).
-            if refused.keyring.is_none() {
-                found.owner = Some(false);
-            }
-            return Err(refused.in_window());
-        }
+        Err(error) => return Err(error),
     };
     if let Some(account::GameSession {
         file,

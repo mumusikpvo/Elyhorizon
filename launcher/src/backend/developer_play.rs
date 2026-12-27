@@ -26,10 +26,7 @@ pub fn client_leaving_unsaved(
     tag: &str,
     who: Option<&str>,
 ) -> Result<(Command, Option<String>), String> {
-    client_with_refusal(tag, who, |refused| match refused.keyring {
-        Some(why) => why,
-        None => hint(refused.to_string()),
-    })
+    client_with_refusal(tag, who, hint)
 }
 
 fn hint(refused: String) -> String {
@@ -41,7 +38,7 @@ fn hint(refused: String) -> String {
 pub fn client_with_refusal(
     tag: &str,
     who: Option<&str>,
-    explain: impl FnOnce(account::NoOwner) -> String,
+    explain: impl FnOnce(String) -> String,
 ) -> Result<(Command, Option<String>), String> {
     if let Some(error) = game_architecture_launch_error(tag) {
         return Err(error);
@@ -60,15 +57,8 @@ pub fn client_with_refusal(
         }
     } else {
         let session = match who {
-            None => account::session_for_game(&game_home()).map_err(|refused| {
-                let category = if refused.keyring.is_some() {
-                    PlayStepFailure::Keyring
-                } else {
-                    PlayStepFailure::Account
-                };
-                // A keyring that didn't answer isn't a missing sign-in (#12179).
-                (category, explain(refused))
-            }),
+            None => account::session_for_game(&game_home())
+                .map_err(|error| (PlayStepFailure::Account, explain(error))),
             Some(who) => account::session_for_game_as(&game_home(), who)
                 .map_err(|refused| (PlayStepFailure::Account, hint(refused))),
         };
