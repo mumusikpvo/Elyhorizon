@@ -2637,9 +2637,9 @@ fn preparer_binary(dir: &Path) -> Option<PathBuf> {
     binary.is_file().then_some(binary)
 }
 
-/// Downloads the pinned version from Mojang into `dir` when an account in the launcher owns
-/// Minecraft (asked again now), else says what signing in would do, as the last line of the
-/// not-found error.
+/// Downloads the pinned version from Mojang into `dir`. Minecraft's version metadata and
+/// game files are public; launching with Ely.by or Offline Mode must not require Microsoft
+/// ownership verification.
 fn download_for_owner(
     pins: &sources::Pins,
     dir: &Path,
@@ -2647,24 +2647,16 @@ fn download_for_owner(
     cancel: &AtomicBool,
     log: &dyn Fn(String),
 ) -> OwnerDownload {
-    let mut accounts = account::Accounts::load();
-    // Any account that owns the game may download it, not only the one that plays; a kept
-    // trusted answer lets Play start but does not authorize a download, so ask afresh.
-    let pass = account::launch_fresh(
-        &account::Endpoints::live(),
-        account::client_id().as_deref(),
-        account::store(),
-        &mut accounts,
-    );
-    if let Err(e) = accounts.save_renewed() {
-        log(format!("Horizon: the accounts are not saved: {e}"));
-    }
-    let verified = matches!(pass, Ok(account::Launch { owner: Some(_), .. }));
-    let signed_in = !accounts.accounts.is_empty();
-    match download_for(pins, dir, pass, signed_in, fetch, cancel, log) {
+    let os = match sources::Os::current() {
+        sources::Os::Linux => "linux",
+        sources::Os::MacOs => "osx",
+        sources::Os::Windows => "windows",
+    };
+    match mojang::download_http(pins, dir, os, mojang::JOBS, fetch, cancel, log) {
         Ok(()) => OwnerDownload::Ok,
-        Err(e) if verified => OwnerDownload::Failed(e),
-        Err(e) => OwnerDownload::Unavailable(e),
+        Err(error) => OwnerDownload::Unavailable(format!(
+            "\n  • Horizon could not download {} from Mojang: {error}", pins.version
+        )),
     }
 }
 
@@ -2689,6 +2681,35 @@ pub fn download_version_for_owner(
 /// version downloaded from Mojang the first time (then it starts offline too), the Java it needs
 /// (the instance's own, else one found here, else Mojang's, downloaded), and the game in the
 /// instance's folder. The caller wraps it (`launch::wrap`) and never logs it: it holds the token.
+/// The pinned authlib-injector used by Ely.by Java Edition profiles. Its SHA-256 is
+/// pinned to the official GitHub release asset metadata.
+fn ensure_ely_authlib_injector(log: &dyn Fn(String)) -> Result<PathBuf, String> {
+    const VERSION: &str = "1.2.8";
+    const SHA256: &str = "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10";
+    const URL: &str = "https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar";
+    let dir = data_dir().join("libraries").join("authlib-injector");
+    let path = dir.join(format!("authlib-injector-{VERSION}.jar"));
+    if path.is_file() && file_sha256(&path).is_ok_and(|hash| hash == SHA256) {
+        return Ok(path);
+    }
+    log(format!("Downloading Ely.by authlib-injector {VERSION}"));
+    let response = ureq::get(URL)
+        .timeout(std::time::Duration::from_secs(60))
+        .call()
+        .map_err(|_| "Could not download the Ely.by authentication helper.".to_string())?;
+    let bytes = response.into_body().read_to_vec()
+        .map_err(|_| "Could not read the Ely.by authentication helper.".to_string())?;
+    if horizon_release_sign::sha256_hex(&bytes) != SHA256 {
+        return Err("The Ely.by authentication helper failed its SHA-256 check.".into());
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("jar.part");
+    fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+    if path.exists() { fs::remove_file(&path).map_err(|e| e.to_string())?; }
+    fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 /// A Java instance's game, ready to start; `server` (`host[:port]`) is joined once it has.
 pub fn java_game(
     instance: &crate::instances::Instance,
@@ -2701,7 +2722,10 @@ pub fn java_game(
             instance.name
         )
     })?;
-    let player = account::java_player()?;
+    let mut player = account::java_player()?;
+    if Settings::load().auth_mode == AuthMode::Ely {
+        player.authlib_injector = Some(ensure_ely_authlib_injector(log)?);
+    }
     let minecraft = data_dir().join("minecraft");
     let id = mojang::relative(&game.minecraft)?;
     let natives = minecraft.join("natives").join(&id);
@@ -2778,54 +2802,6 @@ pub fn java_game(
             server,
         },
     )
-}
-
-/// What [`download_for_owner`] does with the owner gate's answer: Mojang's files only for its
-/// `owner`, an account the services said owns the game just now.
-fn download_for(
-    pins: &sources::Pins,
-    dir: &Path,
-    pass: Result<account::Launch, account::NoOwner>,
-    signed_in: bool,
-    fetch: sources::Fetch,
-    cancel: &AtomicBool,
-    log: &dyn Fn(String),
-) -> Result<(), String> {
-    let v = &pins.version;
-    match pass {
-        Ok(account::Launch {
-            owner: Some((owner, _)),
-            ..
-        }) => {
-            let name = owner.name;
-            log(format!(
-                "{name} owns Minecraft: downloading {v} from Mojang"
-            ));
-            let os = match sources::Os::current() {
-                sources::Os::Linux => "linux",
-                sources::Os::MacOs => "osx",
-                sources::Os::Windows => "windows",
-            };
-             mojang::download_http(pins, dir, os, mojang::JOBS, fetch, cancel, log).map_err(|e| {
-                 format!("\n  • Horizon tried to download {v} from Mojang for {name}, but: {e}")
-             })
-        }
-        // An owner by its last answer, who can't be asked now.
-        Ok(pass) => Err(format!(
-            "\n  • Downloading {v} from Mojang needs your Microsoft account, which could not be \
-             checked: {}",
-            pass.offline.unwrap_or_default()
-        )),
-        Err(_) if signed_in => Err(
-            "\n  • No signed-in account owns Minecraft: Java Edition, so Horizon can't download it."
-                .into(),
-        ),
-        Err(_) => Err(crate::i18n::trf(
-            "\n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download \
-             {version} from Mojang.",
-            &[("version", v)],
-        )),
-    }
 }
 
 /// The folder of the Microsoft Store's Minecraft Launcher (the one Windows offers, and the Xbox
@@ -4328,7 +4304,7 @@ pub fn client_with_recheck(tag: &str) -> Result<(Command, Option<String>), Strin
 }
 
 /// What the command line adds to a refusal to play for want of an account.
-pub const SIGN_IN_HINT: &str = "Sign in with `horizon-launcher account sign-in`.";
+pub const SIGN_IN_HINT: &str = "Choose Ely.by or Offline Mode under Settings → Account.";
 
 /// Start the game straight into a friend's world: `--server friend:CODE`.
 pub fn join_friend(cmd: &mut Command, code: &str) -> Result<(), String> {
@@ -6475,19 +6451,14 @@ mod tests {
         }
     }
 
-    /// The launcher downloads Mojang's game files (client jar, libraries, assets) only for an
-    /// account the services said owns the game: never without one, and never past the gate by
-    /// the developer option (`Settings::dev_offline`), whose pass has no owner.
+    /// Mojang's public game files can be downloaded for Ely.by and Offline Mode users too.
     #[test]
-    fn mojang_downloads_only_for_an_owner() {
-        let dir = std::env::temp_dir().join(format!("horizon-owner-only-{}", std::process::id()));
+    fn mojang_download_does_not_require_a_microsoft_owner() {
+        let dir = std::env::temp_dir().join(format!("horizon-public-download-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let pins = sources::Pins::read(&serde_json::json!({ "minecraft": {
-            "version": "26.3",
-            "client_sha1": "00",
-            "manifest_sha1": "00",
-        }}))
-        .unwrap();
+            "version": "26.3", "client_sha1": "00", "manifest_sha1": "00",
+        }})).unwrap();
         let asked = std::sync::Mutex::new(Vec::<String>::new());
         let fetch = |url: &str| -> Result<Vec<u8>, String> {
             asked.lock().unwrap().push(url.to_string());
@@ -6495,144 +6466,10 @@ mod tests {
         };
         let log = |_: String| {};
         let cancel = AtomicBool::new(false);
-        let refused = download_for(
-            &pins,
-            &dir,
-            Err(account::NoOwner::default()),
-            false,
-            &fetch,
-            &cancel,
-            &log,
-        )
-        .unwrap_err();
-        // Ordinary prepare appends the refusal to the missing-Minecraft diagnostic.
-        let diagnostic = sources::not_found(&pins.version, &[], Path::new("chosen")) + &refused;
-        let (_, remedies) = diagnostic.split_once("\nTo fix it:").unwrap();
-        assert_eq!(
-            remedies,
-            "\n  • Play 26.3 once in the official Minecraft launcher, or in Prism Launcher, \
-             MultiMC, the Modrinth App, ATLauncher, GDLauncher or Dawn Client, then prepare again.\
-             \n  • Or choose the folder where your launcher keeps Minecraft 26.3 (Minecraft \
-             folder › Choose… in the launcher, --minecraft on the command line).\
-             \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download \
-             26.3 from Mojang."
-        );
-        let no_owner = || Ok(account::Launch::default());
-        for (pass, signed_in) in [
-            (Err(account::NoOwner::default()), true),
-            (no_owner(), false),
-            (no_owner(), true),
-        ] {
-            assert!(download_for(&pins, &dir, pass, signed_in, &fetch, &cancel, &log).is_err());
-        }
-        assert!(asked.lock().unwrap().is_empty());
-        assert!(!dir.exists());
-        // An owner: Mojang is asked (and the download fails here, without network).
-        let owner = account::Account {
-            uuid: "069a79f444e94726a5befca90e38aaf5".into(),
-            name: "Notch".into(),
-            skin: None,
-            cape: None,
-        };
-        let secrets = serde_json::from_str(
-            r#"{"refresh_token":"r","minecraft_token":"t","minecraft_expires_at":1,"owns":true}"#,
-        )
-        .unwrap();
-        let pass = Ok(account::Launch {
-            owner: Some((owner, secrets)),
-            ..Default::default()
-        });
-        assert!(download_for(&pins, &dir, pass, true, &fetch, &cancel, &log).is_err());
+        let result = download_for_owner(&pins, &dir, &fetch, &cancel, &log).into_result();
+        assert!(result.unwrap_err().contains("could not download 26.3"));
         assert!(!asked.lock().unwrap().is_empty());
-        let _ = fs::remove_dir_all(&dir);
-
-        // A store that lacks assets is not filled for a non-owner either: nothing is asked.
-        fs::create_dir_all(dir.join("assets/indexes")).unwrap();
-        fs::write(
-            dir.join("assets/indexes/34.json"),
-            r#"{"objects":{"a":{"hash":"00","size":1}}}"#,
-        )
-        .unwrap();
-        asked.lock().unwrap().clear();
-        for (pass, signed_in) in [(Err(account::NoOwner::default()), true), (no_owner(), true)] {
-            assert!(download_for(&pins, &dir, pass, signed_in, &fetch, &cancel, &log).is_err());
-        }
-        assert!(asked.lock().unwrap().is_empty());
-        let _ = fs::remove_dir_all(&dir);
-
-        // In the sources: one call downloads the game, in `download_for`, and the only caller
-        // of that asks the strict gate. Game-file hosts appear nowhere else.
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = vec![src.clone()];
-        let mut sources = Vec::new();
-        while let Some(path) = files.pop() {
-            if path.is_dir() {
-                files.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
-                let in_tests = name.contains("tests") || path.parent().unwrap() != src;
-                // The code alone: test modules (this one included) come after it.
-                // A Windows checkout has CRLF line ends: the searches below look for "\n".
-                let mut text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-                text.truncate(text.find("#[cfg(test)]").unwrap_or(text.len()));
-                sources.push((name, in_tests, text));
-            }
-        }
-        let calls: Vec<_> = sources
-            .iter()
-            .filter(|(_, tests, _)| !tests)
-            .flat_map(|(name, _, text)| {
-                text.matches("mojang::download_http(")
-                    .map(move |_| name.as_str())
-            })
-            .collect();
-        assert_eq!(calls, ["backend.rs"]);
-        let backend = &sources.iter().find(|(n, ..)| n == "backend.rs").unwrap().2;
-        let body = |f: &str| {
-            let start = backend.find(&format!("\nfn {f}(")).unwrap();
-            &backend[start..start + backend[start + 1..].find("\n}\n").unwrap()]
-        };
-        assert!(body("download_for").contains("mojang::download_http("));
-        assert!(body("download_for_owner").contains("account::launch_fresh("));
-        assert!(!body("download_for_owner").contains("launch_for_game("));
-        // `download_for` is defined once and called once, by `download_for_owner`.
-        assert_eq!(backend.matches("download_for(").count(), 2);
-        assert!(body("download_for_owner").contains("download_for("));
-        // Refilling an incomplete store asks the same gate and names no host or download itself.
-        assert!(body("refill_own_store").contains("download_for_owner("));
-        assert!(!body("refill_own_store").contains("mojang::"));
-        // It runs at start-up, never on Play, which also runs `complete_assets`.
-        let public = |f: &str| {
-            let start = backend
-                .find(&format!(
-                    "
-pub fn {f}("
-                ))
-                .unwrap();
-            &backend[start
-                ..start
-                    + backend[start + 1..]
-                        .find(
-                            "
-}
-",
-                        )
-                        .unwrap()]
-        };
-        assert!(public("reuse_prepared_everywhere").contains("refill_own_store("));
-        assert!(!public("complete_assets").contains("refill_own_store("));
-        for host in [
-            "piston-data",
-            "libraries.minecraft.net",
-            "resources.download.minecraft.net",
-        ] {
-            for (name, tests, text) in &sources {
-                assert!(
-                    *tests || name == "mojang.rs" || !text.contains(host),
-                    "{name} names {host}"
-                );
-            }
-        }
+        let _ = fs::remove_dir_all(dir);
     }
 
     /// A preparation that reuses the imported game files still reads the assets from the
