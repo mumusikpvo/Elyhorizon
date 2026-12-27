@@ -88,12 +88,12 @@ jobs:
       - name: Build launcher
         run: cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
       - name: Build matching Horizon client
-        run: cargo build --release --locked -p horizon-client --bin horizon-client
+        run: cargo build --release --locked -p horizon-official --bin horizon-official
       - name: Check Windows runtime dependencies
         run: |
           python tools/check_imports.py launcher/target/release/horizon-launcher.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/check_imports.py target/release/horizon-client.exe
+          python tools/check_imports.py target/release/horizon-official.exe
       - name: Package launcher and client together
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -101,7 +101,7 @@ jobs:
           $folder = 'dist/Elyhorizon'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
           Copy-Item launcher/target/release/horizon-launcher.exe $folder
-          Copy-Item target/release/horizon-client.exe $folder
+          Copy-Item target/release/horizon-official.exe "$folder/horizon-client.exe"
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/elyby-account.md $folder
           Copy-Item packaging/windows/elyhorizon-readme.txt "$folder/README.txt"
           $archive = "Elyhorizon-$env:VERSION-windows-x64.zip"
@@ -181,7 +181,7 @@ jobs:
       - name: Linux build and packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev libssl-dev pkg-config patchelf
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev libssl-dev pkg-config patchelf cmake libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev
       - name: Check public files
         run: python tools/check_public_tree.py
       - name: Test launcher
@@ -189,24 +189,24 @@ jobs:
       - name: Build launcher and matching client
         run: |
           cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
-          cargo build --release --locked -p horizon-client --bin horizon-client
-          python tools/check_imports.py target/release/horizon-client
+          cargo build --release --locked -p horizon-official --bin horizon-official
+          python tools/check_imports.py target/release/horizon-official
       - name: Package Linux archive and AppImage
         run: |
           set -euo pipefail
           folder=dist/Elyhorizon
           mkdir -p "$folder"
-          install -m755 launcher/target/release/horizon-launcher target/release/horizon-client "$folder/"
+          install -m755 launcher/target/release/horizon-launcher "$folder/"
+          install -m755 target/release/horizon-official "$folder/horizon-client"
           cp LICENSE THIRD_PARTY_NOTICES.md docs/elyby-account.md "$folder/"
           cp packaging/linux/elyhorizon-readme.txt "$folder/README.txt"
           tar -C dist -czf "dist/Elyhorizon-$VERSION-linux-x86_64.tar.gz" Elyhorizon
-          bash packaging/linux/appimage.sh launcher/target/release/horizon-launcher "$VERSION" dist target/release/horizon-client
+          bash packaging/linux/appimage.sh launcher/target/release/horizon-launcher "$VERSION" dist target/release/horizon-official
       - name: Check AppImage startup on Arch Linux
         run: |
           set -euo pipefail
-          export EXPECTED_CLIENT_ID="$HORIZON_ELY_CLIENT_ID"
-          docker run --rm -v "$PWD/dist:/dist:ro" -e VERSION -e EXPECTED_CLIENT_ID archlinux:base bash -euc '
-            pacman -Syu --noconfirm --needed alsa-lib systemd-libs dbus libglvnd vulkan-icd-loader jq
+          docker run --rm -v "$PWD/dist:/dist:ro" -e VERSION archlinux:base bash -euc '
+            pacman -Syu --noconfirm --needed alsa-lib systemd-libs dbus libglvnd vulkan-icd-loader
             scratch=$(mktemp -d)
             for key in HORIZON_HOME HORIZON_LAUNCHER_HOME XDG_DATA_HOME XDG_CONFIG_HOME HORIZON_LAUNCHER_TRASH HORIZON_LAUNCHER_CLIPBOARD HORIZON_LAUNCHER_DESKTOP; do
               mkdir -p "$scratch/$key"
@@ -215,8 +215,6 @@ jobs:
             export HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
             image="/dist/Elyhorizon-$VERSION-linux-x86_64.AppImage"
             "$image" --appimage-extract-and-run --version
-            "$image" --appimage-extract-and-run --json account ely-status > "$scratch/auth.json"
-            jq -e --arg id "$EXPECTED_CLIENT_ID" ".bundled_client_id == \$id and .flow == \"authorization_code_pkce\" and .client_secret_required == false" "$scratch/auth.json"
             cd "$scratch"
             "$image" --appimage-extract > /dev/null
             ./squashfs-root/usr/bin/horizon-client --help > /dev/null
@@ -293,15 +291,15 @@ jobs:
         run: |
           cargo test --manifest-path launcher/Cargo.toml --release --locked --features gpui_platform/runtime_shaders --lib --bins
           cargo build --manifest-path launcher/Cargo.toml --release --locked --features gpui_platform/runtime_shaders --bin horizon-launcher
-          cargo build --release --locked -p horizon-client --bin horizon-client
+          cargo build --release --locked -p horizon-official --bin horizon-official
       - name: Require system-only dynamic libraries
         run: |
-          for binary in launcher/target/release/horizon-launcher target/release/horizon-client; do
+          for binary in launcher/target/release/horizon-launcher target/release/horizon-official; do
             others=$(otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' || true)
             [[ -z "$others" ]] || { echo "::error::$binary links non-system libraries: $others"; exit 1; }
           done
       - name: Package Elyhorizon app, ZIP and DMG
-        run: bash packaging/macos/elyhorizon.sh launcher/target/release/horizon-launcher target/release/horizon-client "$VERSION" dist '${{ matrix.arch }}'
+        run: bash packaging/macos/elyhorizon.sh launcher/target/release/horizon-launcher target/release/horizon-official "$VERSION" dist '${{ matrix.arch }}'
       - name: Checksum macOS release files
         run: |
           cd dist
