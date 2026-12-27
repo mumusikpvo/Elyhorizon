@@ -5,7 +5,7 @@
 //! integrated circular Play chip that launches straight into `links.official_server`.
 //! Automatically hides when `links.official_server` is empty and compacts across three
 //! breakpoints (`Wide`, `Medium`, `Slim`) so the top bar never overflows or clips alongside
-//! `Sponsor`, `Search`, and `Account` / `Sign in with Microsoft`.
+//! `Sponsor`, `Search`, and the selected game identity chip.
 use super::*;
 use crate::glass_ui::{self as ui, white, Tone};
 use horizon_theme::glass::{fill, ink};
@@ -19,13 +19,13 @@ pub(crate) const SMP_ONLINE_WORD_WIDTH: f32 = 1420.;
 /// Minimum window width for the compact `SMP · <count>` pill before collapsing to Slim.
 pub(crate) const SMP_MEDIUM_WIDTH: f32 = 1100.;
 /// Minimum window width before the top bar switches to its tight account/sign-in form while the
-/// SMP pill is present, preventing the wide `"Sign in with Microsoft"` button from colliding.
+/// SMP pill is present, preventing the selected identity chip from colliding.
 pub(crate) const SMP_TIGHT_WIDTH: f32 = 1080.;
 /// Minimum window width (signed in) to keep the full 230 px `Search…` field beside the SMP pill
 /// and `Sponsor` button; below this, `Search` uses its existing 38 px icon button.
 pub(crate) const SMP_FULL_SEARCH_WIDTH: f32 = 1340.;
-/// Extra horizontal allowance when the wide `"Sign in with Microsoft"` top-bar button is shown.
-const SIGNED_OUT_ALLOWANCE: f32 = 100.;
+/// Extra horizontal allowance when the selected identity chip is shown.
+const IDENTITY_CHIP_ALLOWANCE: f32 = 100.;
 
 /// Responsive density of the top-bar Horizon SMP direct-launch pill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,12 +40,12 @@ pub(crate) enum SmpPillLayout {
 }
 
 impl SmpPillLayout {
-    /// Picks the pill density for `window_width`. When `signed_out` in the non-tight range
-    /// (`>= SMP_TIGHT_WIDTH`), the wider `"Sign in with Microsoft"` top-bar button takes ~100 px
+    /// Picks the pill density for `window_width`. When `identity_chip` in the non-tight range
+    /// (`>= SMP_TIGHT_WIDTH`), the selected identity chip takes ~100 px
     /// extra, so the pill steps down one tier earlier to guarantee zero collision.
-    pub(crate) fn for_window(window_width: f32, signed_out: bool) -> Self {
-        let effective = if signed_out && window_width >= SMP_TIGHT_WIDTH {
-            window_width - SIGNED_OUT_ALLOWANCE
+    pub(crate) fn for_window(window_width: f32, identity_chip: bool) -> Self {
+        let effective = if identity_chip && window_width >= SMP_TIGHT_WIDTH {
+            window_width - IDENTITY_CHIP_ALLOWANCE
         } else {
             window_width
         };
@@ -67,12 +67,12 @@ impl SmpPillLayout {
 }
 
 /// Whether the Glass top bar should use the compact 38 px `Search` icon button so the SMP pill,
-/// `Sponsor` button, and `Account` / `Sign in with Microsoft` never collide.
+/// `Sponsor` button and the selected identity chip never collide.
 pub(crate) fn topbar_search_compact(
     window_width: f32,
     compact: bool,
     has_smp: bool,
-    signed_out: bool,
+    identity_chip: bool,
 ) -> bool {
     if compact {
         return true;
@@ -80,19 +80,11 @@ pub(crate) fn topbar_search_compact(
     if !has_smp {
         return false;
     }
-    let threshold = if signed_out {
+    let threshold = if identity_chip {
         SMP_ONLINE_WORD_WIDTH
     } else {
         SMP_FULL_SEARCH_WIDTH
     };
-    window_width < threshold
-}
-
-/// Whether the Glass top bar should collapse the account chip / Microsoft sign-in button to
-/// icons only. When the SMP pill is shown, this kicks in slightly earlier (`1080 px`) so
-/// `"Sign in with Microsoft"` never clips at `1000..1079 px`.
-pub(crate) fn topbar_tight(window_width: f32, has_smp: bool) -> bool {
-    let threshold = if has_smp { SMP_TIGHT_WIDTH } else { 1000. };
     window_width < threshold
 }
 
@@ -106,7 +98,7 @@ pub(crate) const BLOCKY_SMP_COUNT_WIDTH: f32 = 740.;
 /// Extra horizontal allowance in the Blocky top bar when optional neighbours are present.
 const BLOCKY_BUILD_LOG_ALLOWANCE: f32 = 150.;
 const BLOCKY_SPONSOR_ALLOWANCE: f32 = 100.;
-const BLOCKY_SIGNED_OUT_ALLOWANCE: f32 = 60.;
+const BLOCKY_IDENTITY_CHIP_ALLOWANCE: f32 = 60.;
 
 /// Responsive density of the Blocky top-bar Horizon SMP direct-launch button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +121,7 @@ impl BlockySmpLayout {
         window_width: f32,
         has_build_log: bool,
         has_sponsor: bool,
-        signed_out: bool,
+        identity_chip: bool,
     ) -> Self {
         let mut effective = window_width;
         if has_build_log {
@@ -138,8 +130,8 @@ impl BlockySmpLayout {
         if has_sponsor {
             effective -= BLOCKY_SPONSOR_ALLOWANCE;
         }
-        if signed_out {
-            effective -= BLOCKY_SIGNED_OUT_ALLOWANCE;
+        if identity_chip {
+            effective -= BLOCKY_IDENTITY_CHIP_ALLOWANCE;
         }
         if effective >= BLOCKY_SMP_FULL_WIDTH {
             Self::Full
@@ -534,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn smp_pill_steps_down_earlier_when_signed_out() {
+    fn smp_pill_steps_down_earlier_when_identity_chip() {
         assert_eq!(
             SmpPillLayout::for_window(1520., true),
             SmpPillLayout::Wide {
@@ -588,10 +580,6 @@ mod tests {
         assert!(topbar_search_compact(1180., false, true, false));
         assert!(!topbar_search_compact(1180., false, false, false));
 
-        assert!(topbar_tight(1040., true));
-        assert!(!topbar_tight(1080., true));
-        assert!(!topbar_tight(1040., false));
-        assert!(topbar_tight(920., false));
     }
 
     #[test]
@@ -687,12 +675,11 @@ mod tests {
     }
 
     #[test]
-    fn busy_state_takes_precedence_over_sign_in() {
+    fn busy_state_takes_precedence_over_disabled_join() {
         let action = resolve_smp_action(SmpActionState {
             active_work: true,
             preview_owner: false,
             developer_offline: false,
-            owner: Some(false),
             can_join_selected: false,
             needs_prepare: false,
         });
