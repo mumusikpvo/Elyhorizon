@@ -495,7 +495,6 @@ mod tests {
         let mut session = Session {
             server: None,
             client: None,
-            sign_in: None,
             game: None,
         };
         // With no server started, the reply is the launcher's own error: no notice.
