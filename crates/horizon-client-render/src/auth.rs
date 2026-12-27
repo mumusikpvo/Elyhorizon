@@ -22,6 +22,8 @@ pub struct AuthSession {
     access_token: String,
     /// An Ely.by session: joins and textures go to Ely.by.
     pub ely: bool,
+    /// A local offline profile: no access token and no session-service requests.
+    pub offline: bool,
 }
 impl std::fmt::Debug for AuthSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -50,6 +52,7 @@ impl AuthSession {
             xuid: None,
             access_token: access_token.to_owned(),
             ely: false,
+            offline: false,
         }
     }
 
@@ -68,19 +71,18 @@ impl AuthSession {
         let uuid = field("uuid")
             .and_then(parse_uuid)
             .ok_or("the session has no valid uuid")?;
-        let access_token = field("access_token")
-            .filter(|t| !t.is_empty())
-            .ok_or("the session has no access token")?;
-        let ely = field("user_type").is_some_and(|t| t == "ely");
-        if !ely && field("user_type").is_some_and(|t| t != "msa") {
-            return Err("the session is not a Microsoft account session".into());
+        let user_type = field("user_type").unwrap_or("msa");
+        let ely = user_type == "ely";
+        let offline = user_type == "offline";
+        if !ely && !offline && user_type != "msa" {
+            return Err("the session has an unsupported account type".into());
         }
+        let access_token = if offline { field("access_token").unwrap_or("") } else {
+            field("access_token").filter(|t| !t.is_empty()).ok_or("the session has no access token")?
+        };
         Ok(Self {
-            ely,
-            name: name.to_owned(),
-            uuid,
-            xuid: field("xuid").map(str::to_owned),
-            access_token: access_token.to_owned(),
+            ely, offline, name: name.to_owned(), uuid,
+            xuid: field("xuid").map(str::to_owned), access_token: access_token.to_owned(),
         })
     }
     /// Read the session file the launcher wrote and delete it at once. It
@@ -388,6 +390,7 @@ pub fn endpoint(doc: &serde_json::Value, service: &str, name: &str) -> Option<St
 /// to no actions, as vanilla does. Blocks: call it off the main thread.
 pub fn fetch_account_status(session: &AuthSession) -> crate::ban_notice::AccountStatus {
     use crate::ban_notice::{AccountStatus, parse_profile_actions, parse_properties};
+    if session.ely || session.offline { return AccountStatus::default(); }
     let Ok(doc) = discovery() else {
         return AccountStatus::default();
     };
@@ -451,6 +454,7 @@ fn with_one_retry(
 /// account is joining the server whose hash is `server_hash`. Horizon tries
 /// twice when the service doesn't answer; vanilla asks the player to.
 pub fn join_server(session: &AuthSession, server_hash: &str) -> Result<(), JoinError> {
+    if session.offline { return Ok(()); }
     with_one_retry(
         || join_server_once(session, server_hash),
         Duration::from_millis(500),
@@ -587,6 +591,9 @@ pub fn parse_certificates(body: &str) -> Option<ChatKeyPair> {
 /// UserApiService.getKeyPair: the certificates endpoint, POSTed with the
 /// access token.
 pub fn fetch_chat_keys(session: &AuthSession) -> Result<ChatKeyPair, JoinError> {
+    if session.ely || session.offline {
+        return Err(JoinError::Other("profile keys are unavailable for this account type".into()));
+    }
     let doc = discovery()?;
     let url = endpoint(&doc, "player", "getCertificates").ok_or(JoinError::Unavailable)?;
     let body = match agent()
@@ -636,9 +643,7 @@ pub fn prepare_chat_keys(now: bool) {
 /// Prepare keys for this player, independently of the other local accounts.
 pub fn prepare_chat_keys_for(session: Arc<AuthSession>, now: bool) {
     // Mojang's chat keys don't exist for an Ely.by token.
-    if session.ely {
-        return;
-    }
+    if session.ely || session.offline { return; }
     let uuid = session.uuid;
     let mut accounts = CHAT_KEYS.lock().unwrap();
     let keys = accounts.entry(uuid).or_default();
@@ -708,6 +713,7 @@ const MINECRAFT_PROFILE: &str = "https://api.minecraftservices.com/minecraft/pro
 /// Single-player and integrated servers often send no `textures` property, or
 /// one without the equipped cape; the client asks the profile endpoint once.
 pub fn own_textures(session: &AuthSession) -> Option<crate::skins::Textures> {
+    if session.offline || session.ely { return None; }
     let response = agent()
         .get(MINECRAFT_PROFILE)
         .set("Authorization", &format!("Bearer {}", session.access_token))

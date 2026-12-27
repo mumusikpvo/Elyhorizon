@@ -1,21 +1,12 @@
-//! Microsoft account sign-in (docs/microsoft-account.md): the OAuth device-code flow, then Xbox
-//! Live, XSTS and the Minecraft services, the game ownership check and the profile. Secrets (the
-//! Microsoft refresh token, the Minecraft access token, the last ownership answer) live in the OS
-//! keychain or a private file (macOS and systems without a keychain); accounts.json keeps only
-//! names and UUIDs. The game gets the session in a file it
-//! reads once (`--session-file`), never on its command line. Tokens never reach logs, errors or
-//! output.
-//!
-//! The owner gate ([`launch`]): the launcher starts the game only while an account in it owns
-//! Minecraft: Java Edition, as other launchers do, and the game plays as the selected account.
-//! The game binary itself, its harnesses and the servers don't go through the launcher's gate.
-//!
-//! The Azure app (client ID) is Horizon's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
-//! build time, or at run time to override it. Without one, sign-in says it is not configured.
+//! Game identity sessions. Current launches use either Ely.by OAuth or a local Offline Mode
+//! profile; neither is gated by Microsoft ownership. Legacy Microsoft account storage and
+//! migration code remains for compatibility with older `accounts.json` files, but Microsoft
+//! sign-in is disabled and is not part of the launcher UI or game launch path.
 pub mod session;
 mod storage;
 
 use serde_json::{json, Value};
+use md5::{Digest, Md5};
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -25,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// The service name for credentials in the system keychain.
 pub const SERVICE: &str = "dev.playhorizon.launcher";
 const SCOPE: &str = "XboxLive.signin offline_access";
-pub const NOT_CONFIGURED: &str = "This build of the launcher has no Microsoft sign-in (HORIZON_MSA_CLIENT_ID), so it can't start the game.";
+pub const NOT_CONFIGURED: &str = "Microsoft sign-in has been removed. Choose Ely.by or Offline Mode under Settings → Account.";
 /// What every Play says while no account in the launcher owns the game.
 pub const NEEDS_OWNER: &str =
     "Sign in with a Microsoft account that owns Minecraft: Java Edition to play";
@@ -46,14 +37,10 @@ pub const RENEW_AHEAD: u64 = 6 * 3600;
 /// Play, never the running game.
 const OWNERSHIP_TRUSTED: u64 = 24 * 3600;
 
-/// The configured Azure app, if any: the run-time variable wins over the build-time one, and an
-/// empty value means none.
+/// Microsoft authentication is intentionally disabled in Elyhorizon. Kept as a
+/// compatibility hook for legacy CLI/MCP callers, which now receive NOT_CONFIGURED.
 pub fn client_id() -> Option<String> {
-    std::env::var("HORIZON_MSA_CLIENT_ID")
-        .ok()
-        .or_else(|| option_env!("HORIZON_MSA_CLIENT_ID").map(str::to_owned))
-        .map(|id| id.trim().to_owned())
-        .filter(|id| !id.is_empty())
+    None
 }
 
 /// Where the requests go: the real services, or a mock in tests.
@@ -2963,6 +2950,60 @@ fn write_private(path: &Path, body: &str) -> std::io::Result<()> {
 /// `MAX_SESSION_FILE_AGE`), so the launcher deletes it then if it is still there.
 const SESSION_FILE_LIFE: Duration = Duration::from_secs(120);
 
+/// Minecraft's deterministic offline UUID: vanilla's UUID.nameUUIDFromBytes
+/// over the UTF-8 bytes of `OfflinePlayer:<name>`.
+fn offline_uuid(name: &str) -> u128 {
+    let digest = Md5::digest(format!("OfflinePlayer:{name}").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest);
+    bytes[6] = (bytes[6] & 0x0f) | 0x30;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    u128::from_be_bytes(bytes)
+}
+
+/// Queue a private one-use session file for an Ely.by identity or a local offline profile.
+fn queue_identity_session(dir: &Path, body: String) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let expired = entry.metadata().and_then(|m| m.modified()).is_ok_and(|m| {
+                m.elapsed().is_ok_and(|age| age > SESSION_FILE_LIFE)
+            });
+            if expired { let _ = std::fs::remove_file(entry.path()); }
+        }
+    }
+    let mut random = [0u8; 12];
+    getrandom::fill(&mut random).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("session-{}.json", random.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner()).push((path.clone(), body));
+    Ok(path)
+}
+
+fn offline_session_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.is_empty() || name.chars().count() > 16
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err("Offline username must be 1–16 ASCII letters, numbers or underscores.".into());
+    }
+    let uuid = format!("{:032x}", offline_uuid(name));
+    queue_identity_session(dir, json!({
+        "name": name, "uuid": uuid, "user_type": "offline",
+    }).to_string())
+}
+
+fn ely_session_file(dir: &Path) -> Result<PathBuf, String> {
+    let identity = crate::ely::current()?.ok_or_else(|| "Sign in with Ely.by first, or select Offline Mode.".to_string())?;
+    queue_identity_session(dir, json!({
+        "name": identity.name, "uuid": identity.uuid, "access_token": identity.access_token,
+        "user_type": "ely", "xuid": null,
+    }).to_string())
+}
+
 /// The session files this launcher wrote for games it starts, until they are gone: a game
 /// deletes each as it reads it; the rest go when the game would refuse them anyway
 /// ([`SESSION_FILE_LIFE`], a game that never started or crashed first) or when the launch failed
@@ -3188,7 +3229,7 @@ impl SignIn {
 /// What the game about to start gets from the accounts.
 #[derive(Debug, Default)]
 pub struct GameSession {
-    /// The playing account's session (`--session-file`); none: offline.
+    /// The one-use session file (`--session-file`), including Offline Mode's token-free identity.
     pub file: Option<PathBuf>,
     /// Why the account plays offline this time, if it does.
     pub offline: Option<String>,
@@ -3199,53 +3240,29 @@ pub struct GameSession {
     pub recheck: Option<String>,
 }
 
-/// The owner gate for the game about to start, then the selected account's session in a file
-/// for it, and the other accounts' for its splitscreen players.
-pub fn session_for_game(game_home: &Path) -> Result<GameSession, NoOwner> {
-    let mut accounts = Accounts::load();
-    let pass = launch_for_game(
-        &Endpoints::live(),
-        client_id().as_deref(),
-        store(),
-        &mut accounts,
-    )?;
-    let env = split_sessions(
-        game_home,
-        &mut accounts,
-        pass.session.as_ref().map(|(a, _)| a.uuid.as_str()),
-    );
-    if let Err(e) = accounts.save_renewed() {
-        log_line(format_args!("Horizon: the accounts are not saved: {e}"));
-    }
-    Ok(session_file(game_home, pass, env))
+/// The selected Ely.by or Offline Mode session for the game about to start.
+pub fn session_for_game(game_home: &Path) -> Result<GameSession, String> {
+    let settings = crate::backend::Settings::load();
+    let (file, offline) = match settings.auth_mode {
+        crate::backend::AuthMode::Offline => (
+            offline_session_file(&game_home.join("sessions"), &settings.offline_name),
+            Some("Offline Mode".to_string()),
+        ),
+        crate::backend::AuthMode::Ely => (ely_session_file(&game_home.join("sessions")), None),
+    };
+    file.map(|file| GameSession { file: Some(file), offline, ..GameSession::default() })
 }
 
-/// [`session_for_game`] for one launch as `who` (`play --account`, a signed-in account): who
-/// plays changes for this launch only, so several games can play as several accounts at once
-/// (#4952). What the services renewed (tokens, names, skins) is still kept; which account
-/// `account select` picked is not touched.
+/// [`session_for_game`] for one launch with an explicit local name in Offline Mode.
 pub fn session_for_game_as(game_home: &Path, who: &str) -> Result<GameSession, String> {
-    let mut accounts = Accounts::load();
-    let pass = launch_as(
-        &Endpoints::live(),
-        client_id().as_deref(),
-        store(),
-        &mut accounts,
-        who,
-    );
-    if let Err(e) = accounts.save_renewed() {
-        log_line(format_args!("Horizon: the accounts are not saved: {e}"));
+    let settings = crate::backend::Settings::load();
+    match settings.auth_mode {
+        crate::backend::AuthMode::Offline => {
+            let file = offline_session_file(&game_home.join("sessions"), who)?;
+            Ok(GameSession { file: Some(file), offline: Some("Offline Mode".into()), ..GameSession::default() })
+        }
+        crate::backend::AuthMode::Ely => Err("--account is available only in Offline Mode; Ely.by uses the signed-in profile.".into()),
     }
-    let pass = pass?;
-    let env = split_sessions(
-        game_home,
-        &mut accounts,
-        pass.session.as_ref().map(|(a, _)| a.uuid.as_str()),
-    );
-    if let Err(e) = accounts.save_renewed() {
-        log_line(format_args!("Horizon: the accounts are not saved: {e}"));
-    }
-    Ok(session_file(game_home, pass, env))
 }
 
 /// The owner gate as `who`, on `accounts`, which keeps its choice of player.
@@ -3433,22 +3450,31 @@ fn account_sessions_until(
     )]
 }
 
-/// Who plays the real Minecraft: Java Edition (a Java instance), past the owner gate itself
-/// ([`launch`]): the selected account when it owns the game, else one that does. With no answer
-/// from the services, an account that owned it plays with its last token. Mojang's game takes the
-/// token on its command line, as Mojang's launcher gives it; that command is never logged.
+/// Who plays a Java Edition instance: the same Ely.by or Offline Mode identity selected for
+/// Horizon's built-in client. Microsoft account records are not consulted.
 pub fn java_player() -> Result<crate::java_launch::Player, String> {
-    let mut accounts = Accounts::load();
-    let player = java_player_with(
-        &Endpoints::live(),
-        client_id().as_deref(),
-        store(),
-        &mut accounts,
-    );
-    if let Err(e) = accounts.save_renewed() {
-        log_line(format_args!("Horizon: the accounts are not saved: {e}"));
+    let settings = crate::backend::Settings::load();
+    match settings.auth_mode {
+        crate::backend::AuthMode::Offline => {
+            let name = settings.offline_name;
+            if name.is_empty() || name.chars().count() > 16
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return Err("Offline username must be 1–16 ASCII letters, numbers or underscores.".into());
+            }
+            Ok(crate::java_launch::Player {
+                uuid: format!("{:032x}", offline_uuid(&name)), name, token: String::new(),
+                xuid: String::new(), user_type: "legacy".into(), authlib_injector: None,
+            })
+        }
+        crate::backend::AuthMode::Ely => {
+            let identity = crate::ely::current()?.ok_or_else(|| "Sign in with Ely.by first.".to_string())?;
+            Ok(crate::java_launch::Player {
+                name: identity.name, uuid: identity.uuid, token: identity.access_token,
+                xuid: String::new(), user_type: "legacy".into(), authlib_injector: None,
+            })
+        }
     }
-    player
 }
 
 fn java_player_with(
@@ -3474,6 +3500,8 @@ fn java_player_with(
         uuid: account.uuid,
         token: secrets.minecraft_token,
         xuid: secrets.xuid.unwrap_or_default(),
+        user_type: "msa".into(),
+        authlib_injector: None,
     })
 }
 

@@ -58,8 +58,23 @@ impl WhilePlaying {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthMode {
+    #[default]
+    Offline,
+    Ely,
+}
+fn default_offline_name() -> String { "Player".into() }
+
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
+    #[serde(default)]
+    pub auth_mode: AuthMode,
+    #[serde(default = "default_offline_name")]
+    pub offline_name: String,
+    #[serde(default)]
+    pub ely_name: Option<String>,
     /// Compatibility selection for older launchers and for channels' fallback rules.
     pub selected: Option<String>,
     /// Compatibility record of the last version followed by the launcher.
@@ -328,7 +343,9 @@ impl Settings {
     /// ([`Settings::adopt_legacy_selection`] against what is installed now), and written as such
     /// at the next save.
     pub fn load() -> Self {
-        Self::load_from(&data_dir().join("settings.json"))
+        let mut settings = Self::load_from(&data_dir().join("settings.json"));
+        if settings.offline_name.is_empty() { settings.offline_name = default_offline_name(); }
+        settings
     }
 
     pub(super) fn load_from(path: &Path) -> Self {
