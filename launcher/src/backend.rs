@@ -2488,11 +2488,9 @@ fn should_refill_own_store(own: &Path, resources: &Path) -> bool {
     own.join("assets/indexes").is_dir() && !prepare::missing_extras(resources).is_empty()
 }
 
-/// Horizon's own download (an owner's) may have stopped before the extras (such as fonts, sounds,
-/// or languages), and the copies of `complete_assets` read them from its store: asked again, once per
-/// run, through the same owner gate as any download from Mojang (`download_for_owner`), which keeps
-/// the files already whole. Called where a download is expected (`reuse_prepared_everywhere`), never
-/// on Play.
+/// Horizon's own download may have stopped before the extras (such as fonts, sounds, or
+/// languages). Refill its hash-checked public Mojang store once per run, preserving files already
+/// whole. Called where a download is expected (`reuse_prepared_everywhere`), never on Play.
 fn refill_own_store(tag: &str) {
     static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let own = data_dir().join("minecraft");
@@ -4291,7 +4289,7 @@ pub fn need_prepared(tag: &str) -> Result<(), String> {
     ready(tag).map_err(String::from)
 }
 
-/// The client's command, once the owner gate lets it start and its resources are prepared. Past
+/// The client's command, once its resources are prepared. Past
 /// the gate, a sign-in that can't be renewed (no network, expired) still lets the game start,
 /// offline.
 pub fn client(tag: &str) -> Result<Command, String> {

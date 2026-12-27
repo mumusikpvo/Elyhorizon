@@ -132,8 +132,7 @@ impl Launcher {
         let left = self.download_left();
         let steps = self.preparing.then(|| self.steps(&version, left));
 
-        // Not prepared: an owner can have Horizon download Minecraft from Mojang; without an
-        // owner there is nothing to play, so signing in comes first.
+        // Not prepared: Horizon can download the public Minecraft game files from Mojang.
         let resources_value = if self.preparing {
             tr("Preparing…").to_string()
         } else {
