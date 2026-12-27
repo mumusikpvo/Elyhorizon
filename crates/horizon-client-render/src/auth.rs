@@ -979,6 +979,13 @@ mod tests {
         assert!(AuthSession::parse(r#"{"name":"A","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"t","user_type":"legacy"}"#).is_err());
         let s = AuthSession::parse(r#"{"name":"A","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"t","xuid":"25"}"#).unwrap();
         assert_eq!(s.xuid.as_deref(), Some("25"));
+        let offline = AuthSession::parse(
+            r#"{"name":"LocalPlayer","uuid":"069a79f444e94726a5befca90e38aaf5","user_type":"offline"}"#,
+        ).unwrap();
+        assert!(offline.offline);
+        assert!(!offline.ely);
+        assert!(offline.access_token().is_empty());
+        assert_eq!(join_server(&offline, "offline-test"), Ok(()));
     }
 
     #[test]
