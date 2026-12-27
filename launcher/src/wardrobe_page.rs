@@ -1,6 +1,6 @@
 //! The Wardrobe page (top bar, between Servers and Versions), in the glass look, shown when the
 //! cosmetics service has a founder set to show (`horizon_launcher::shop`, `watch_shop`), or with
-//! `HORIZON_COSMETICS=1`: the signed-in Microsoft account's skin wearing its items in 3D
+//! `HORIZON_COSMETICS=1`: the selected game profile's skin wearing its items in 3D
 //! (`viewer`: drag to turn, scroll to zoom, a hovered card tries its item on), a
 //! row per slot, what the account owns for the chosen slot, the purchase history, one plain button
 //! to the Shop tab ("Get more cosmetics"; `shop.rs`: browsing, prices, the
@@ -1353,30 +1353,16 @@ impl Launcher {
         ))
     }
 
-    /// No Microsoft account selected: the way to sign in (the Wardrobe's and the Shop's).
-    fn wardrobe_sign_in(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let sign_in = button(
-            "wardrobe-sign-in",
-            "Sign in with Microsoft",
-            Kind::Primary,
-            &t,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.go(Page::Settings);
-            this.start_sign_in();
-            cx.notify();
-        }));
+    /// Ely.by and Offline Mode are not connected to the legacy cosmetics account.
+    fn wardrobe_sign_in(&self, _cx: &mut Context<Self>) -> Div {
         glass::plate(radius::PANEL)
             .flex()
             .items_center()
             .justify_between()
             .gap(px(16.))
             .p(px(24.))
-            .child(
-                ui::text(15., FontWeight::MEDIUM, ink::FULL).child(tr("Sign in to use cosmetics.")),
-            )
-            .child(sign_in)
+            .child(ui::text(15., FontWeight::MEDIUM, ink::FULL)
+                .child(tr("Wardrobe cosmetics are not available with the selected game identity yet.")))
     }
 
     /// Sets whether the pointer turns the view, for its hand.

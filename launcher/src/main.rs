@@ -551,7 +551,7 @@ struct Launcher {
     /// The toast last drawn (`glass_toast`), by its number.
     toast_seen: Option<u64>,
     root_focus: FocusHandle,
-    /// Microsoft accounts (accounts.json), the sign-in under way and what it last showed.
+    /// Legacy Microsoft account records and compatibility sign-in state; current launches do not use them.
     accounts: Accounts,
     offline_name_input: line_edit::LineEdit,
     offline_name_focused: bool,

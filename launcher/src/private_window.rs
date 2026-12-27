@@ -1,4 +1,4 @@
-//! Add another Microsoft account: the device code page (microsoft.com/link) goes ahead with the
+//! Open an OAuth authorization URL in the system browser. Ely.by uses a loopback redirect, so the
 //! account the browser is signed in to, and the device code flow has no way to ask for a picker.
 //! A private window has no Microsoft session, so the player signs in with the account they choose.
 //! This finds the player's default browser and opens a URL in its private window. No Azure app
