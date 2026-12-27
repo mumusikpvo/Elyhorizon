@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 pub mod prepare_job;
 mod prepare_store;
-use prepare_store::{prepare_minecraft_dir, OwnerDownload, PrepareMinecraft};
+use prepare_store::{prepare_minecraft_dir, MojangDownload, PrepareMinecraft};
 
 /// Authority for game, launcher and native SDK release reads on this fork.
 pub const REPO: &str = "horizon-rust/horizon";
@@ -2508,7 +2508,7 @@ fn refill_own_store(tag: &str) {
     let cancel = AtomicBool::new(false);
     let fetch = |url: &str| crate::downloads::install_metadata_with(url, &cancel);
     if let Err(e) =
-        download_for_owner(&pins, &own, &fetch, &cancel, &|line| eprintln!("{line}")).into_result()
+        download_minecraft_public(&pins, &own, &fetch, &cancel, &|line| eprintln!("{line}")).into_result()
     {
         eprintln!("{tag}: the missing assets were not downloaded: {e}");
     }
@@ -2638,21 +2638,21 @@ fn preparer_binary(dir: &Path) -> Option<PathBuf> {
 /// Downloads the pinned version from Mojang into `dir`. Minecraft's version metadata and
 /// game files are public; launching with Ely.by or Offline Mode must not require Microsoft
 /// ownership verification.
-fn download_for_owner(
+fn download_minecraft_public(
     pins: &sources::Pins,
     dir: &Path,
     fetch: sources::Fetch,
     cancel: &AtomicBool,
     log: &dyn Fn(String),
-) -> OwnerDownload {
+) -> MojangDownload {
     let os = match sources::Os::current() {
         sources::Os::Linux => "linux",
         sources::Os::MacOs => "osx",
         sources::Os::Windows => "windows",
     };
     match mojang::download_http(pins, dir, os, mojang::JOBS, fetch, cancel, log) {
-        Ok(()) => OwnerDownload::Ok,
-        Err(error) => OwnerDownload::Unavailable(format!(
+        Ok(()) => MojangDownload::Ok,
+        Err(error) => MojangDownload::Unavailable(format!(
             "\n  • Horizon could not download {} from Mojang: {error}", pins.version
         )),
     }
@@ -2661,7 +2661,7 @@ fn download_for_owner(
 /// Downloads Minecraft `id` (any version on Mojang's list, its version file's sha1 from it) into
 /// Horizon's own game folder, in the official launcher's layout, for an account that owns the
 /// game (asked again now). Returns that folder.
-pub fn download_version_for_owner(
+pub fn download_minecraft_version(
     id: &str,
     manifest_sha1: &str,
     log: &dyn Fn(String),
@@ -2669,7 +2669,7 @@ pub fn download_version_for_owner(
     let dir = data_dir().join("minecraft");
     let fetch = crate::downloads::install_metadata;
     let pins = sources::Pins::for_version(id, manifest_sha1);
-    download_for_owner(&pins, &dir, &fetch, &mojang::CANCEL, log)
+    download_minecraft_public(&pins, &dir, &fetch, &mojang::CANCEL, log)
         .into_result()
         .map_err(|e| e.trim_start_matches("\n  • ").to_string())?;
     Ok(dir)
@@ -2738,7 +2738,7 @@ pub fn java_game(
     if !marker.is_file() {
         let listed = crate::minecraft_versions::load()?;
         let version = listed.find(&game.minecraft)?;
-        download_version_for_owner(&version.id, &version.sha1, log)?;
+        download_minecraft_version(&version.id, &version.sha1, log)?;
         fs::write(&marker, "").map_err(|e| format!("{}: {e}", marker.display()))?;
     }
     // The Java the game needs, which also runs a loader's installer.
@@ -3012,7 +3012,7 @@ fn preparer(
                 from,
             },
             &fetch,
-            &|pins, dir, fetch, log| download_for_owner(pins, dir, fetch, cancel, log),
+            &|pins, dir, fetch, log| download_minecraft_public(pins, dir, fetch, cancel, log),
             log,
         )?
     };
@@ -6464,7 +6464,7 @@ mod tests {
         };
         let log = |_: String| {};
         let cancel = AtomicBool::new(false);
-        let result = download_for_owner(&pins, &dir, &fetch, &cancel, &log).into_result();
+        let result = download_minecraft_public(&pins, &dir, &fetch, &cancel, &log).into_result();
         assert!(result.unwrap_err().contains("could not download 26.3"));
         assert!(!asked.lock().unwrap().is_empty());
         let _ = fs::remove_dir_all(dir);
@@ -10609,7 +10609,7 @@ mod tests {
     /// failed: one sentence naming the library, and the window offers the download again.
     #[test]
     fn incomplete_minecraft_files_name_the_library_and_offer_the_download() {
-        let download = "\n  • Downloading 26.3 from Mojang needs your Microsoft account";
+        let download = "\n  • Downloading 26.3 from Mojang is unavailable.";
         let chosen = Path::new("chosen");
         let checked = vec![(chosen.to_path_buf(), "no Minecraft 26.3 client jar".into())];
         let error = incomplete_or_not_found(
@@ -10622,7 +10622,7 @@ mod tests {
         assert_eq!(
             error,
             "Your Minecraft 26.3 files are incomplete (azure-json-1.4.0.jar is missing). \
-             Downloading 26.3 from Mojang needs your Microsoft account"
+             Downloading 26.3 from Mojang is unavailable."
         );
         assert!(prepare_offers_mojang());
         // Nothing found at all: every folder looked in, as before.

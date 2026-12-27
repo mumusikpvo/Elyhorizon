@@ -34,7 +34,7 @@ pub(super) fn assets_folder(
 }
 
 /// Result of trying to download or verify the pinned version in Horizon's own store.
-pub(super) enum OwnerDownload {
+pub(super) enum MojangDownload {
     /// Horizon's pinned store is ready.
     Ok,
     /// The download from Mojang failed.
@@ -43,7 +43,7 @@ pub(super) enum OwnerDownload {
     Unavailable(String),
 }
 
-impl OwnerDownload {
+impl MojangDownload {
     pub(super) fn into_result(self) -> Result<(), String> {
         match self {
             Self::Ok => Ok(()),
@@ -52,9 +52,9 @@ impl OwnerDownload {
     }
 }
 
-/// Callback that checks ownership and populates/verifies Horizon's own pinned store.
-pub(super) type OwnerDownloader<'a> =
-    &'a dyn Fn(&sources::Pins, &Path, sources::Fetch, &dyn Fn(String)) -> OwnerDownload;
+/// Callback that downloads and verifies Mojang's public game files in Horizon's pinned store.
+pub(super) type MojangDownloader<'a> =
+    &'a dyn Fn(&sources::Pins, &Path, sources::Fetch, &dyn Fn(String)) -> MojangDownload;
 
 /// Inputs to [`prepare_minecraft_dir`].
 pub(super) struct PrepareMinecraft<'a> {
@@ -68,14 +68,14 @@ pub(super) struct PrepareMinecraft<'a> {
     pub(super) from: MinecraftFrom,
 }
 
-/// Picks the Minecraft folder a preparation reads from: for a verified signed-in owner, prefers
+/// Picks the Minecraft folder a preparation reads from: for a successful public download, prefers
 /// Horizon's own pinned store (`own`, keeping files already present and whole); falls back to
 /// searching borrowed launcher folders (`sources::resolve`) only when `from` is
 /// [`MinecraftFrom::Install`] and the public download is unavailable.
 pub(super) fn prepare_minecraft_dir(
     request: &PrepareMinecraft<'_>,
     fetch: sources::Fetch,
-    owner_download: OwnerDownloader<'_>,
+    owner_download: MojangDownloader<'_>,
     log: &dyn Fn(String),
 ) -> Result<PathBuf, String> {
     if request.from == MinecraftFrom::Mojang {
@@ -89,9 +89,9 @@ pub(super) fn prepare_minecraft_dir(
     // launcher folder with a reissued version file or changed library build cannot break
     // preparation. Fall back to borrowed folders only when the public download is unavailable.
     match owner_download(request.pins, request.own, fetch, log) {
-        OwnerDownload::Ok => Ok(request.own.to_path_buf()),
-        OwnerDownload::Failed(e) => Err(e.trim_start_matches("\n  • ").to_string()),
-        OwnerDownload::Unavailable(refusal) => {
+        MojangDownload::Ok => Ok(request.own.to_path_buf()),
+        MojangDownload::Failed(e) => Err(e.trim_start_matches("\n  • ").to_string()),
+        MojangDownload::Unavailable(refusal) => {
             let resolved = sources::resolve(
                 request.chosen,
                 request.pins,
@@ -232,14 +232,14 @@ mod tests {
             ("Modrinth App", modrinth.clone()),
         ];
 
-        // (a) Verified signed-in owner: populates and returns Horizon's own pinned store instead
+        // (a) Successful public download: populates and returns Horizon's own pinned store instead
         // of linking/borrowing the Modrinth App folder.
         let cancel = std::sync::atomic::AtomicBool::new(false);
-        let verified_owner =
+        let public_download =
             |pins: &sources::Pins, target: &Path, fetch: sources::Fetch, log: &dyn Fn(String)| {
                 match mojang::download(pins, target, "linux", 1, fetch, &cancel, log) {
-                    Ok(()) => OwnerDownload::Ok,
-                    Err(e) => OwnerDownload::Failed(e),
+                    Ok(()) => MojangDownload::Ok,
+                    Err(e) => MojangDownload::Failed(e),
                 }
             };
         let chosen_dir = prepare_minecraft_dir(
@@ -254,7 +254,7 @@ mod tests {
                 from: MinecraftFrom::Install,
             },
             &fetch,
-            &verified_owner,
+            &public_download,
             &log,
         )
         .unwrap();
@@ -272,7 +272,7 @@ mod tests {
             Some(sources::sha1_hex(pinned_freetype).as_str())
         );
 
-        // (b) Verified signed-in owner with reused game files still takes assets from `own`.
+        // (b) Successful public download with reused game files still takes assets from `own`.
         let reused_dir = prepare_minecraft_dir(
             &PrepareMinecraft {
                 chosen: &modrinth,
@@ -285,16 +285,16 @@ mod tests {
                 from: MinecraftFrom::Install,
             },
             &fetch,
-            &verified_owner,
+            &public_download,
             &log,
         )
         .unwrap();
         assert_eq!(reused_dir, own);
 
-        // (c) Verified signed-in owner whose download fails returns that error instead of falling
+        // (c) Successful public download whose download fails returns that error instead of falling
         // back to the borrowed folder.
-        let failing_owner = |_: &sources::Pins, _: &Path, _: sources::Fetch, _: &dyn Fn(String)| {
-            OwnerDownload::Failed(
+        let failed_download = |_: &sources::Pins, _: &Path, _: sources::Fetch, _: &dyn Fn(String)| {
+            MojangDownload::Failed(
                 "\n  • Horizon tried to download 26.3 from Mojang for Notch, but: network down"
                     .into(),
             )
@@ -311,21 +311,21 @@ mod tests {
                 from: MinecraftFrom::Install,
             },
             &fetch,
-            &failing_owner,
+            &failed_download,
             &log,
         )
         .unwrap_err();
         assert!(failed.contains("network down"), "{failed}");
         assert!(!linked.exists());
 
-        // (d) No verified owner (not signed in / offline): falls back to the borrowed folder.
+        // (d) Unavailable public download (not signed in / offline): falls back to the borrowed folder.
         let own_empty = dir.path().join("own-empty");
         let known_no_own = vec![
             ("Horizon's own download", own_empty.clone()),
             ("Modrinth App", modrinth.clone()),
         ];
-        let no_owner = |_: &sources::Pins, _: &Path, _: sources::Fetch, _: &dyn Fn(String)| {
-            OwnerDownload::Unavailable("\n  • Sign in to download 26.3 from Mojang.".into())
+        let unavailable_download = |_: &sources::Pins, _: &Path, _: sources::Fetch, _: &dyn Fn(String)| {
+            MojangDownload::Unavailable("\n  • Could not download 26.3 from Mojang.".into())
         };
         let fallback_dir = prepare_minecraft_dir(
             &PrepareMinecraft {
@@ -339,14 +339,14 @@ mod tests {
                 from: MinecraftFrom::Install,
             },
             &fetch,
-            &no_owner,
+            &unavailable_download,
             &log,
         )
         .unwrap();
         assert_eq!(fallback_dir, linked);
         assert!(linked.join("versions/26.3/26.3.jar").is_file());
 
-        // (e) No verified owner and no folder has the version: returns not-found with the refusal.
+        // (e) Unavailable public download and no folder has the version: returns not-found with the refusal.
         let empty = dir.path().join("empty");
         fs::create_dir_all(&empty).unwrap();
         let not_found = prepare_minecraft_dir(
@@ -361,7 +361,7 @@ mod tests {
                 from: MinecraftFrom::Install,
             },
             &fetch,
-            &no_owner,
+            &unavailable_download,
             &log,
         )
         .unwrap_err();
@@ -370,7 +370,7 @@ mod tests {
             "{not_found}"
         );
         assert!(
-            not_found.contains("Sign in to download 26.3 from Mojang."),
+            not_found.contains("Could not download 26.3 from Mojang."),
             "{not_found}"
         );
     }

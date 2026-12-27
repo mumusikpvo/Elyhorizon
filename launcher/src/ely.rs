@@ -1,6 +1,5 @@
-//! Ely.by as the name and skin a player shows. It is not a licence: the launcher's owner gate
-//! (a Microsoft account that owns Minecraft: Java Edition) runs first and unchanged, and only
-//! then does the game take the Ely.by identity. Sign-in is the browser flow with S256 PKCE.
+//! Ely.by is a standalone game identity for Elyhorizon. Sign-in uses the browser OAuth flow
+//! with S256 PKCE; no Microsoft account or Minecraft ownership check is required.
 use crate::account::{SecretStore, store};
 use base64::Engine;
 use serde_json::Value;

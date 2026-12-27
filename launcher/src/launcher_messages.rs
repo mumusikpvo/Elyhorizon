@@ -66,7 +66,6 @@ impl Launcher {
             self.native_answers = answers;
             changed = true;
         }
-        self.read_after_late_keychain();
         self.perf.tick();
         match self.bench.as_mut().map(|b| b.tick(&self.perf)) {
             Some(perf::Step::Go(page)) => {
@@ -279,7 +278,6 @@ impl Launcher {
                     if let Some(uuid) = recheck.filter(|_| self.client.is_some()) {
                         self.recheck_ownership(uuid);
                     }
-                    self.load_auth_statuses(false);
                 }
                 Msg::Progress(tag, p) => {
                     self.bar = (self.bar.1, p);
@@ -890,7 +888,6 @@ impl Launcher {
                     self.sign_in_target = None;
                     self.accounts = Accounts::load();
                     self.load_profile_heads();
-                    self.load_auth_statuses(false);
                     // Sign-in refuses accounts that don't own the game.
                     self.owner = Some(true);
                     // The sign-in opened the store already, so this doesn't wait for it.

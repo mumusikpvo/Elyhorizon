@@ -315,7 +315,7 @@ impl Launcher {
             sign_in: None,
             sign_in_state: None,
             keychain: None,
-            owner: None,
+            owner: Some(true),
             starting_client: None,
             starting_instance: None,
             pre_launch_stop: None,
@@ -414,7 +414,6 @@ impl Launcher {
         // background install work while it is open.
         if !specimen::wanted() {
             let tx = this.tx.clone();
-            this.read_owner();
             std::thread::spawn(move || {
                 let reused = backend::reuse_prepared_everywhere();
                 if !reused.is_empty() {
@@ -422,7 +421,6 @@ impl Launcher {
                 }
             });
             this.load_profile_heads();
-            this.load_auth_statuses(true);
             this.held_preview_from_env();
             this.check_held();
             this.fetch_startup_releases();
@@ -544,15 +542,6 @@ impl Launcher {
         // The CLI or another window may have changed the accounts: read them again (a small
         // file, once a switch).
         self.accounts = Accounts::load();
-        // Each check reads the keychain (a prompt on macOS): page switches check every account
-        // at most once a minute, and an account added meanwhile at once.
-        if self
-            .auth_checked
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
-            || (self.accounts.accounts.iter()).any(|a| !self.auth_status.contains_key(&a.uuid))
-        {
-            self.load_auth_statuses(true);
-        }
         self.load_profile_heads();
         // A Turn off question left open isn't still asked the next time Settings opens.
         self.storage_revoke = None;
