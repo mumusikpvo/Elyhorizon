@@ -536,12 +536,12 @@ same name and arguments, generated from the CLI's definition (`src/cli_tools.rs`
 `install`, `remove`, `prepare`, `settings`, `mods_search`, `mods_install`, `modpack_import`,
 `servers_create`, `data_status`... A call runs that command with `--json` and returns its
 output. Tools that delete something (`remove`, `mods_remove`, `modpack_remove`,
-`servers_forget`, `account_sign_out`, `data_delete`) need `confirm: true`. The session runs a few
-itself, under the CLI's names: `play`, `server` with `server_command`, `server_log` and
-`server_stop`, `account_list` and `account_sign_in` (returns the link and code for the player;
-the sign-in finishes in the background). A server started through MCP stops (cleanly, with
-`stop`) when the session ends. Starting one needs `accept_eula`, which an agent should only pass
-with the player's consent.
+`servers_forget`, `data_delete`) need `confirm: true`. The session runs a few tools itself,
+under the CLI's names: `play`, `server` with `server_command`, `server_log` and
+`server_stop`. The generated CLI tools also include `account_list` for read-only legacy records.
+There is no Microsoft sign-in tool; choose Ely.by or Offline Mode in Settings → Account. A server
+started through MCP stops (cleanly, with `stop`) when the session ends. Starting one needs
+`accept_eula`, which an agent should only pass with the player's consent.
 
 The same server also plays the game: `play` starts it with a local control socket (`world`,
 `creative`, `join` and `offscreen` are optional), and every `horizon-ctl` tool of the selected
