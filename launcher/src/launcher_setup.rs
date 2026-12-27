@@ -233,7 +233,6 @@ impl Launcher {
             hue_area: std::rc::Rc::new(std::cell::Cell::new(None)),
             hue_dragging: false,
             language_menu: false,
-            account_menu: false,
             row_menu: Default::default(),
             rail: Default::default(),
             sheet_tab: Default::default(),
@@ -588,7 +587,6 @@ impl Launcher {
         self.picker.open = false;
         self.language_menu = false;
         self.mods.browse.sort_menu = false;
-        self.account_menu = false;
     }
 
     /// Opens Settings straight on the Updates section (in both Glass and Blocky), clearing any

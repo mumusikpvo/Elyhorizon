@@ -27,62 +27,17 @@ impl Launcher {
                 ),
             );
         }
-        // A signed-in account shows its face (its skin, else its UUID's default).
         let (name, how) = self.who_plays();
-        let face = self.accounts.selected().map(|a| a.uuid.clone());
-        let picture = match face {
-            Some(uuid) => (self.profile_heads)
-                .draw(Some(&uuid), 28., 0., self.scale, &t)
-                .into_any_element(),
-            None => div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(28.))
-                .bg(plate::alpha(n.card_hi, n.card_hi_alpha))
-                .child(blocks::icon("user", 16., shell::c(n.muted)))
-                .into_any_element(),
-        };
         let account = shell::chip("account", &t)
             .max_w(px(200.))
-            .child(div().relative().child(picture))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(
-                        shell::text(theme::night::UI, shell::c(n.ink))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(px(16.))
-                            .truncate()
-                            .child(name),
-                    )
-                    .child(
-                        shell::text(theme::night::CAPTION, shell::c(n.muted))
-                            .truncate()
-                            .child(how),
-                    ),
-            )
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                if this.closed_by_this_press(event) {
-                    return;
-                }
-                this.account_menu = !this.account_menu;
-                if this.account_menu {
-                    // Who can play may have changed elsewhere since the window opened.
-                    this.accounts = Accounts::load();
-                    this.load_profile_heads();
-                }
+            .child(blocks::icon("user", 18., shell::c(n.muted)))
+            .child(div().relative().flex().flex_col().flex_1().min_w_0().overflow_hidden()
+                .child(shell::text(theme::night::UI, shell::c(n.ink)).font_weight(FontWeight::SEMIBOLD).line_height(px(16.)).truncate().child(name))
+                .child(shell::text(theme::night::CAPTION, shell::c(n.muted)).truncate().child(how)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.go(Page::Settings);
                 cx.notify();
             }));
-        let account = div()
-            .relative()
-            .child(account)
-            .children(self.account_menu(cx));
         let settings = shell::icon_button(
             "nav-Settings",
             tr("Settings"),
@@ -98,7 +53,7 @@ impl Launcher {
         // Direct-launch button for Official Horizon SMP (hidden when official_server is empty).
         let has_build_log = self.native_log.available;
         let has_sponsor = !self.links.sponsor.is_empty();
-        let signed_out = self.accounts.selected().is_none();
+        let signed_out = false;
         let smp = self.official_smp_address().map(|addr| {
             let addr = addr.to_owned();
             let players = self.official_smp_players();

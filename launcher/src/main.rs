@@ -476,7 +476,6 @@ struct Launcher {
     /// Settings > Language's dropdown (`language_page.rs`).
     language_menu: bool,
     /// The top bar's quick switch of who plays (`switch_page.rs`).
-    account_menu: bool,
     /// The glass sidebar's ⋮ menu (`frame.rs`).
     row_menu: frame::RowMenu,
     /// The rail's hover: whether the pointer is on it, and since when (it eases open and shut).
