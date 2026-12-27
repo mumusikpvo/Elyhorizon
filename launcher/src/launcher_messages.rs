@@ -174,7 +174,7 @@ impl Launcher {
                             self.auth_status.remove(&uuid);
                             #[cfg(target_os = "linux")]
                             self.clear_storage_note(&uuid);
-                            self.owner = Some(owns);
+                            self.owner = Some(true);
                             self.keychain = account::no_keychain(&self.accounts.accounts);
                         }
                         Err(e) => self.sign_in_state = Some(SignInState::Done(Err(e))),
@@ -242,10 +242,8 @@ impl Launcher {
                         ..
                     } = *found;
                     self.registry_after_exit |= registry_after_exit;
-                    if let Some(owner) = owner {
-                        self.owner = Some(owner);
-                        self.owner_screen_open |= !owner;
-                        self.accounts = Accounts::load();
+                    if owner.is_some() {
+                        self.owner = Some(true);
                     }
                     self.client_error = notice;
                     self.client_vars = vars;

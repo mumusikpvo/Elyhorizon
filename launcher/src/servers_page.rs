@@ -407,9 +407,12 @@ pub(super) fn keep_running_through_update() {
         .clear();
 }
 
-/// The player's own name, to let them in on a friends-only server: the Microsoft account that plays.
-fn own_name(accounts: &Accounts) -> Option<String> {
-    accounts.selected().map(|a| a.name.clone())
+/// The selected identity's player name, used to let them in on a friends-only server.
+fn own_name(settings: &Settings) -> Option<String> {
+    match settings.auth_mode {
+        backend::AuthMode::Offline => Some(settings.offline_name.clone()),
+        backend::AuthMode::Ely => settings.ely_name.clone(),
+    }
 }
 
 impl Launcher {
@@ -889,7 +892,7 @@ impl Launcher {
         // The glass dialog starts with an empty name (its placeholder says the default) and the
         // player as the first friend.
         let glass = self.theme.glass;
-        let own = own_name(&self.accounts).unwrap_or_default();
+        let own = own_name(&self.settings).unwrap_or_default();
         self.servers
             .text(Field::Name)
             .set(if glass { String::new() } else { name });
