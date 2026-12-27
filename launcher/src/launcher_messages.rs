@@ -125,7 +125,16 @@ impl Launcher {
                 // The page reads is_prepared when drawn; `changed` redraws it.
                 Msg::Reused(_) => self.refresh_installed(),
                 Msg::Keychain(said) => self.keychain = said,
-                Msg::Owner(owns) => self.owner = Some(owns),
+                Msg::Owner(_) => self.owner = Some(true),
+                Msg::ElySignedIn(result) => match result {
+                    Ok(name) => {
+                        self.settings.auth_mode = backend::AuthMode::Ely;
+                        self.settings.ely_name = Some(name.clone());
+                        self.save_settings();
+                        self.ely_status = Some(trf("Signed in to Ely.by as {name}.", &[("name", &name)]));
+                    }
+                    Err(error) => self.ely_status = Some(error),
+                },
                 Msg::AccountHead(uuid, url, face, failed) => {
                     self.profile_heads.loaded(&uuid, &url, face, failed)
                 }

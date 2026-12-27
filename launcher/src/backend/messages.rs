@@ -64,8 +64,10 @@ pub enum Msg {
     /// None when secrets are kept in the OS keychain, else what to say: they last only until
     /// the launcher closes, and why.
     Keychain(Option<String>),
-    /// Whether an account in the launcher owned the game at its last check (the owner gate).
+    /// Legacy Microsoft ownership status; current launch selection does not consult it.
     Owner(bool),
+    /// Result of the Ely.by OAuth browser flow; only the public profile name is returned.
+    ElySignedIn(Result<String, String>),
     /// Credential-free result from a background account operation.
     AccountStatus(String, u64, crate::account::session::Status),
     /// Like [`Msg::AccountStatus`], and the job saved a changed profile name or skin to

@@ -1233,6 +1233,17 @@ impl Launcher {
         self.begin_sign_in(None);
     }
 
+    pub(crate) fn start_ely_sign_in(&mut self) {
+        self.ely_status = Some(tr("Waiting for Ely.by sign-in in your browser…"));
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = horizon_launcher::ely::sign_in(|url| {
+                let _ = horizon_launcher::private_window::open(url);
+            }).map(|identity| identity.name);
+            let _ = tx.send(Msg::ElySignedIn(result));
+        });
+    }
+
     pub(crate) fn re_sign_in(&mut self, uuid: &str) {
         if let Some(account) = self.accounts.find(uuid).cloned() {
             self.begin_sign_in(Some(account));
