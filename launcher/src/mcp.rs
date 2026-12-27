@@ -4,7 +4,7 @@
 //! come from its `horizon-ctl` as `game_*` (game_tools.rs).
 use crate::cli_tools;
 use crate::game_tools::{self, GameTools};
-use horizon_launcher::account::{self, Accounts, SignIn, SignInState};
+use horizon_launcher::account;
 use horizon_launcher::backend::{self, Job, Logged};
 use horizon_launcher::instances;
 use horizon_launcher::jars::{self, Permission};
@@ -24,7 +24,6 @@ fn server() -> horizon_mcp::Server<'static> {
 struct Session {
     server: Option<Logged>,
     client: Option<Logged>,
-    sign_in: Option<SignIn>,
     /// The selected version's `horizon-ctl mcp`, once a version is installed.
     game: Option<GameTools>,
 }
@@ -270,57 +269,6 @@ impl Session {
                     server.tail(5).join("\n")
                 ))
             }
-            "account_list" => {
-                let accounts = Accounts::load();
-                let sign_in = self.sign_in.as_ref().map(|s| match s.state() {
-                    SignInState::Starting => json!({ "state": "starting" }),
-                    SignInState::Working(phase) => json!({ "state": "working", "phase": phase }),
-                    SignInState::Code(c) => json!({ "state": "waiting for the player", "link": c.verification_uri, "code": c.user_code }),
-                    SignInState::Done(Ok(a)) => json!({ "state": "signed in", "name": a.name }),
-                    SignInState::Done(Err(e)) => json!({ "state": "failed", "error": e }),
-                });
-                let store = account::store();
-                let uuids: Vec<String> = accounts.accounts.iter().map(|a| a.uuid.clone()).collect();
-                let statuses = account::session::statuses(store, &uuids);
-                Ok(serde_json::to_string_pretty(&json!({
-                    "accounts": accounts.accounts.iter().zip(statuses).map(|(a, status)| json!({ "name": a.name, "uuid": a.uuid, "authentication": status })).collect::<Vec<_>>(),
-                    "plays_as": accounts.selected().map(|a| a.name.clone()),
-                    "sign_in_configured": account::client_id().is_some(),
-                    // Sign-ins outlast the launcher: in the keychain, or in the secrets file
-                    // where it refused them (`secrets_file`: the file holds a sign-in).
-                    "keychain": account::no_keychain(&accounts.accounts).is_none(),
-                    "secrets_file": account::in_secrets_file(),
-                    // Play needs an account that owns the game (the owner gate).
-                    "owner": accounts.has_owner(store),
-                    "sign_in": sign_in,
-                }))
-                .unwrap())
-            }
-            "account_sign_in" => {
-                account::client_id().ok_or(account::NOT_CONFIGURED)?;
-                if let Some(s) = self.sign_in.take() {
-                    s.cancel();
-                }
-                let sign_in = SignIn::start();
-                let deadline = std::time::Instant::now() + Duration::from_secs(30);
-                let state = loop {
-                    match sign_in.state() {
-                        SignInState::Starting if std::time::Instant::now() < deadline => {
-                            std::thread::sleep(Duration::from_millis(100))
-                        }
-                        state => break state,
-                    }
-                };
-                self.sign_in = Some(sign_in);
-                match state {
-                    SignInState::Code(c) => Ok(format!(
-                        "Ask the player to open {} and enter the code {}. Then check accounts.",
-                        c.verification_uri, c.user_code
-                    )),
-                    SignInState::Done(Err(e)) => Err(e),
-                    _ => Err("Microsoft did not answer. Try again.".into()),
-                }
-            }
             _ => match cli_tools::all().into_iter().find(|t| t.name == name) {
                 Some(tool) => tool.call(args),
                 None => Err(format!("Unknown tool {name}")),
@@ -429,7 +377,6 @@ pub fn serve() -> Result<(), String> {
     let mut session = Session {
         server: None,
         client: None,
-        sign_in: None,
         game: None,
     };
     let served = server().serve(|method, params| session.handle(method, params));
@@ -523,7 +470,6 @@ mod tests {
         let mut session = Session {
             server: None,
             client: None,
-            sign_in: None,
             game: None,
         };
         let err = session
