@@ -669,10 +669,6 @@ struct Launcher {
     play_spawned: Option<Instant>,
     /// A Play stopped the registry update: it runs again once the game exits.
     registry_after_exit: bool,
-    /// The wall clock at the last message drain: a jump says the computer slept.
-    drained_at: std::time::SystemTime,
-    /// The last check whether a token is due for its renewal ahead of time.
-    renew_checked: Option<Instant>,
     /// The step the start in progress said last (`play_step`).
     play_step: play_step::PlayStep,
     /// `horizon-launcher benchmark` started this window to measure it.
@@ -717,9 +713,6 @@ struct Launcher {
     shader_answers: u64,
     /// `native_status::answers` when last drawn: native mod files a worker found changed.
     native_answers: u64,
-    /// Whether the sign-ins were read again after the keychain answered late
-    /// ([`Self::read_after_late_keychain`]).
-    late_keychain_read: bool,
     world_packs: datapacks_page::WorldPacks,
     export: Option<export_page::ExportPanel>,
     launch: Option<launch_page::LaunchPanel>,

@@ -3021,8 +3021,8 @@ fn launch_session_file(
     secrets: &Secrets,
 ) -> Result<PathBuf, String> {
     let mut session = new_session_file(dir, account, secrets)?;
-    // Callers come here only past the owner gate. Ely.by changes the name the game shows,
-    // never whether it may start.
+    // Legacy Microsoft-account compatibility path; the current Ely.by and Offline
+    // launch path uses `session_for_game` and does not call this function.
     match crate::ely::current() {
         Ok(Some(ely)) => {
             session.1 = json!({

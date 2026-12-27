@@ -2675,8 +2675,8 @@ pub fn download_minecraft_version(
     Ok(dir)
 }
 
-/// The command that starts a Java instance's Minecraft, for an account that owns the game: its
-/// version downloaded from Mojang the first time (then it starts offline too), the Java it needs
+/// The command that starts a Java instance's Minecraft for the selected Ely.by or Offline Mode
+/// identity: its version downloaded from Mojang the first time, the Java it needs
 /// (the instance's own, else one found here, else Mojang's, downloaded), and the game in the
 /// instance's folder. The caller wraps it (`launch::wrap`) and never logs it: it holds the token.
 /// The pinned authlib-injector used by Ely.by Java Edition profiles. Its SHA-256 is

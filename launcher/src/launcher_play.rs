@@ -407,8 +407,8 @@ impl Launcher {
         )
     }
 
-    /// Prepares the selected version, its Minecraft files from the player's install or, for an
-    /// owner who asks, from Mojang.
+    /// Prepares the selected version and its Minecraft files from the player's install or
+    /// from Mojang's public game-file downloads.
     pub(crate) fn prepare(&mut self, from: backend::MinecraftFrom) {
         if let Some(tag) = self.selected().cloned() {
             self.prepare_version(tag, from);
@@ -1300,13 +1300,6 @@ fn account_status_message(
     } else {
         Msg::AccountStatus(uuid, generation, refreshed.status)
     }
-}
-
-/// Whether the message loop, which runs every 80 ms, found the wall clock this far ahead of its
-/// last run: the computer slept (the monotonic clock stands still meanwhile on Linux and macOS).
-fn woke_from_sleep(last: std::time::SystemTime, now: std::time::SystemTime) -> bool {
-    now.duration_since(last)
-        .is_ok_and(|gap| gap > Duration::from_secs(60))
 }
 
 fn clear_install_error_for(error: &mut Option<(String, String)>, tag: &str) {
