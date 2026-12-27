@@ -93,7 +93,7 @@ MCP: `prepare`.
 
 ## `horizon-launcher play`
 
-Start the client (needs a signed-in Microsoft account that owns Minecraft: Java Edition).
+Start the client using the identity selected under Settings → Account (Ely.by or Offline Mode).
 
     horizon-launcher play
 
@@ -105,7 +105,7 @@ Start the client (needs a signed-in Microsoft account that owns Minecraft: Java 
 - `--join`: Join a friend's world with its invite code
 - `--server`: Join this server at once: an address, or a server of the list by name or position
 - `--arg`: An extra argument for the game, passed through as-is (repeatable), for example --server-thread
-- `--account`: Play this launch as this signed-in account (its name or UUID), without changing the one `account select` picked: several games can play as several accounts at once
+- `--account`: Use this local player name for this launch (Offline Mode only; Ely.by uses its signed-in profile)
 
 MCP: `play` (its `arg` needs `confirm: true`), then the `game_*` tools.
 
@@ -184,53 +184,9 @@ Show the website, roadmap and documentation links.
 
 MCP: `links`.
 
-## `horizon-launcher account list`
+## Legacy Microsoft account commands
 
-The signed-in accounts and which one plays.
-
-    horizon-launcher account list
-
-MCP: `account_list`.
-
-## `horizon-launcher account sign-in`
-
-Sign in with a Microsoft account in your browser (device code). Play needs one that owns Minecraft: Java Edition.
-
-    horizon-launcher account sign-in
-
-- `--for`: Sign this account (name or UUID) in again: another Microsoft account is refused and who plays stays the same
-
-MCP: `account_sign_in`.
-
-## `horizon-launcher account refresh`
-
-Renew an account's session now, even when its access token is still fresh.
-
-    horizon-launcher account refresh <WHO>
-
-- `WHO`
-
-MCP: `account_refresh`.
-
-## `horizon-launcher account sign-out`
-
-Sign out and remove this account's tokens from the launcher's secrets file on macOS or its credential store on other systems.
-
-    horizon-launcher account sign-out <WHO>
-
-- `WHO`: Its name or UUID
-
-MCP: `account_sign_out`, needs `confirm: true`.
-
-## `horizon-launcher account select`
-
-Play as this account.
-
-    horizon-launcher account select <WHO>
-
-- `WHO`
-
-MCP: `account_select`.
+These commands only inspect or remove records left by older versions. Microsoft sign-in is disabled, and these records are not used for launches. Use Settings → Account to choose Ely.by or Offline Mode.
 
 ## `horizon-launcher settings`
 

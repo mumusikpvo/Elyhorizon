@@ -9,8 +9,7 @@ plan are in [server.md](server.md).
 
 - **Online mode checks accounts** (release v2026.10.17.07 and newer). With `online_mode = true`, the
   default, every player joins with their own account, as on a vanilla server: vanilla players signed in with
-  the official Minecraft launcher, Horizon players with the Microsoft account they signed in with in Horizon's
-  launcher ([microsoft-account.md](microsoft-account.md)).
+  the official Minecraft launcher, Horizon players with Ely.by authentication. Offline Mode profiles require `online_mode = false`.
 - **Names you add are accounts** (release v2026.10.17.14 and newer). `init --player`, `horizon-server
   whitelist add` and `op`, and the console's `whitelist add`, `op` and `ban` look a name up the way vanilla
   does: players already seen (kept in `usercache.json`), then Mojang's profile service. In online mode a name
@@ -133,15 +132,14 @@ and Windows: the zip, Windows also `horizon-launcher-setup.exe`), put `horizon-l
 
 ```sh
 horizon-launcher install latest
-horizon-launcher account sign-in
+horizon-launcher Settings → Account (choose Ely.by or Offline Mode)
 horizon-launcher prepare --download
 horizon-launcher servers set-up
 horizon-launcher servers create --name "My server" --player Alex --accept-eula
 horizon-launcher servers run "My server" -- start
 ```
 
-`account sign-in` prints a link and a code to enter in a browser (a device-code flow), so the host needs no
-display; use a Microsoft account that owns Minecraft: Java Edition. `prepare --download` checks that ownership
+Ely.by sign-in opens a browser using OAuth with PKCE; Offline Mode requires no account. `prepare --download` downloads public Mojang game files without an ownership check
 again and, for an owner, downloads the pinned 26.4.1 files from Mojang itself — the version file, client jar,
 libraries and assets, each checked against Mojang's size and SHA-1. It downloads the server jar too (the
 `downloads.server` entry of that same version file, SHA-1 checked), and it runs on a Java 25 it finds on the
@@ -447,7 +445,7 @@ proxy's: see each README.
 ### Behind a Velocity proxy
 
 A network can put one Velocity proxy in front of several servers: the proxy signs the players in with their
-Microsoft accounts, and the servers behind it trust what it forwards. To run Horizon as one of them:
+authenticated game profiles, and the servers behind it trust what it forwards. To run Horizon as one of them:
 
 1. Set `online_mode = false` in `server.toml` and keep the server's port reachable only from the proxy (bind it
    to `127.0.0.1` or put it on a private network).

@@ -1,14 +1,10 @@
-# Ely.by in Elyhorizon
+# Ely.by and Offline Mode in Elyhorizon
 
-Ely.by gives the name and skin the game shows, and joins servers that use Ely.by.
-It is not a licence: Play and downloads need a Microsoft account in the launcher that
-owns Minecraft: Java Edition. There is no offline mode.
+Elyhorizon has two independent game identity modes:
 
-```sh
-horizon-launcher ely sign-in
-horizon-launcher ely status
-horizon-launcher ely sign-out
-```
+- **Ely.by** — sign in from Settings → Account. The launcher opens the browser using OAuth 2.0 with PKCE and the local callback `http://127.0.0.1:38467/oauth/ely`. The built-in Horizon client uses Ely.by's session service. External Java Edition instances use the pinned authlib-injector 1.2.8 Java agent, downloaded on first launch and checked against its pinned SHA-256 digest.
+- **Offline Mode** — choose a local player name (1–16 ASCII letters, numbers or underscores). No account, token, network connection, or Microsoft ownership check is required. The launcher generates the same deterministic offline UUID format used by vanilla Minecraft.
 
-A build needs a public Ely.by Desktop application ID in `HORIZON_ELY_CLIENT_ID`, with
-the redirect address `http://127.0.0.1:38467/oauth/ely`.
+Mojang's public game metadata and game files can be downloaded in either mode. Offline Mode cannot join servers that require authenticated accounts. Ely.by can join servers configured for Ely.by authentication; vanilla Mojang-authenticated servers may require a matching authentication setup.
+
+A release build needs only the public Ely.by Desktop application ID in `HORIZON_ELY_CLIENT_ID`, with the redirect address `http://127.0.0.1:38467/oauth/ely`. No Microsoft application ID or client secret is required.
