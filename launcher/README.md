@@ -49,8 +49,7 @@ The opening, then Play ([clip](docs/opening.webm)):
   preparation reuses checksum-verified game jars and libraries from the current
   or another installed Horizon version, so the original Minecraft install is
   only required when no valid imported copy exists.
-- **Download and prepare**: public Minecraft game files are downloaded from Mojang without an account ownership check.
-  the launcher downloads the pinned version from Mojang itself (piston-meta, piston-data,
+- **Download and prepare**: public Minecraft game files are downloaded from Mojang without an account ownership check. The launcher downloads the pinned version from Mojang itself (piston-meta, piston-data,
   libraries.minecraft.net, resources.download.minecraft.net; never a mirror) into `minecraft/`
   in its data folder, in the official launcher's layout: the version file, the client jar, this
   system's libraries, the asset index and the assets. Every file must have the size and sha1
@@ -60,8 +59,7 @@ The opening, then Play ([clip](docs/opening.webm)):
   not prepared yet does it all automatically: it prepares from the
   install when there is one, else downloads (with Mojang's Java when no Java 25 is installed), then
   starts the game. With no install on the computer the Play page offers the download alone and the
-  Minecraft folder row says none is needed. Without an owner,
-  the Play page asks to sign in first. `horizon-launcher prepare --download`.
+  Minecraft folder row says none is needed. The Play page can prepare and download without a Microsoft sign-in gate. `horizon-launcher prepare --download`.
 - **Mods**: tabs for Mods, Modpacks, Resource packs, Shader packs and Data packs. Mods, Modpacks,
   Resource packs and Data packs (into the world picked there) search Horizon's own registry, with
   its categories as filters, or Modrinth (CurseForge support is coming soon); Shader packs search
