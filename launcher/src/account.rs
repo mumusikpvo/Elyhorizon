@@ -3045,7 +3045,7 @@ fn launch_session_file(
 
 /// Writes the session files `cmd` was given, just before it starts. After an error it must not:
 /// its game would find no session.
-pub fn write_sessions(cmd: &std::process::Command) -> Result<(), String> {
+pub(crate) fn write_sessions(cmd: &std::process::Command) -> Result<(), String> {
     // By their random names: `HORIZON_ACCOUNT_SESSIONS` holds the paths as JSON.
     let given = |path: &Path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();

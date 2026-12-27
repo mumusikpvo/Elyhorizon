@@ -53,6 +53,11 @@ impl RunFolder {
             mut cmd,
             mut runtime,
         } = self;
+        // Session files are short-lived: write them after run-folder preparation, immediately
+        // before the client process is created. Dedicated servers have no player session.
+        if job == Job::Client {
+            crate::account::write_sessions(&cmd)?;
+        }
         if let Some(warning) = runtime.warning.take() {
             let _ = tx.send(Msg::Line(job, warning));
         }

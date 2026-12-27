@@ -958,8 +958,7 @@ impl Launcher {
                         "starting the game",
                         tr("Starting the game…").into(),
                     );
-                    let started = account::write_sessions(&cmd)
-                        .and_then(|()| backend::start_game(cmd, &stop, &tx));
+                    let started = backend::start_game(cmd, &stop, &tx);
                     match &started {
                         Ok(_) => steps.end(),
                         Err(_) if stop.load(Ordering::Relaxed) => steps.end_with("stopped"),
