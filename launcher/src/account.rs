@@ -3045,7 +3045,7 @@ fn launch_session_file(
 
 /// Writes the session files `cmd` was given, just before it starts. After an error it must not:
 /// its game would find no session.
-pub(crate) fn write_sessions(cmd: &std::process::Command) -> Result<(), String> {
+pub fn write_sessions(cmd: &std::process::Command) -> Result<(), String> {
     // By their random names: `HORIZON_ACCOUNT_SESSIONS` holds the paths as JSON.
     let given = |path: &Path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -3507,3 +3507,23 @@ fn java_player_with(
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn queued_offline_session_is_written_before_the_game_starts() {
+    let dir = std::env::temp_dir().join(format!("horizon-session-write-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = offline_session_file(&dir, "Builder_1").unwrap();
+    let mut command = std::process::Command::new("horizon-client");
+    command.arg("--session-file").arg(&path);
+
+    write_sessions(&command).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let session: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(session["name"], "Builder_1");
+    assert_eq!(session["user_type"], "offline");
+    assert!(session.get("access_token").is_none());
+
+    UNREAD.lock().unwrap_or_else(|e| e.into_inner()).retain(|pending| pending != &path);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(dir);
+}
