@@ -652,7 +652,7 @@ impl Launcher {
             .items_center()
             .flex_none()
             // At least the mockup's width, wider when the label needs it ("Prepare & play",
-            // "Sign in to play", a long translation).
+            // a long translated action label).
             .min_w(px(if self.window_width >= WIDE {
                 200.
             } else {

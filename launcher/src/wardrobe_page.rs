@@ -61,7 +61,7 @@ enum Status {
 }
 
 pub(super) struct Wardrobe {
-    /// The Microsoft account it is for.
+    /// The legacy account profile this cosmetic data was fetched for.
     uuid: String,
     saved: Saved,
     items: HashMap<String, Arc<Item>>,
@@ -408,7 +408,7 @@ fn day(secs: i64) -> String {
 }
 
 impl Launcher {
-    /// On every visit to the page: the selected Microsoft account's kept outfit at once, then the
+    /// On every visit to the page: the selected legacy account's kept outfit at once, then the
     /// service's answer, sending what waits.
     pub(super) fn open_wardrobe(&mut self, cx: &mut Context<Self>) {
         let Some(account) = self.wardrobe_account() else {
