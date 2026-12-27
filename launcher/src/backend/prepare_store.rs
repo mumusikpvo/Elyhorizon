@@ -71,7 +71,7 @@ pub(super) struct PrepareMinecraft<'a> {
 /// Picks the Minecraft folder a preparation reads from: for a verified signed-in owner, prefers
 /// Horizon's own pinned store (`own`, keeping files already present and whole); falls back to
 /// searching borrowed launcher folders (`sources::resolve`) only when `from` is
-/// [`MinecraftFrom::Install`] and no verified signed-in owner is available.
+/// [`MinecraftFrom::Install`] and the public download is unavailable.
 pub(super) fn prepare_minecraft_dir(
     request: &PrepareMinecraft<'_>,
     fetch: sources::Fetch,
@@ -79,15 +79,15 @@ pub(super) fn prepare_minecraft_dir(
     log: &dyn Fn(String),
 ) -> Result<PathBuf, String> {
     if request.from == MinecraftFrom::Mojang {
-        // Straight from Mojang (what is already there and whole is kept), for an owner only.
+        // Straight from Mojang (what is already there and whole is kept), without an account check.
         owner_download(request.pins, request.own, fetch, log)
             .into_result()
             .map_err(|e| e.trim_start_matches("\n  • ").to_string())?;
         return Ok(request.own.to_path_buf());
     }
-    // Prefer Horizon's own hash-checked pinned store for a verified signed-in owner so a borrowed
+    // Prefer Horizon's own hash-checked pinned store after a successful public download so a borrowed
     // launcher folder with a reissued version file or changed library build cannot break
-    // preparation. Fall back to borrowed folders only when no verified owner is available.
+    // preparation. Fall back to borrowed folders only when the public download is unavailable.
     match owner_download(request.pins, request.own, fetch, log) {
         OwnerDownload::Ok => Ok(request.own.to_path_buf()),
         OwnerDownload::Failed(e) => Err(e.trim_start_matches("\n  • ").to_string()),
@@ -132,11 +132,11 @@ mod tests {
     use crate::mojang;
     use std::fs;
 
-    /// A verified signed-in owner prepares from Horizon's own hash-checked pinned store instead of
+    /// A successful public download prepares from Horizon's own hash-checked pinned store instead of
     /// borrowing another launcher's folder (whose reissued version file may list a changed library
-    /// build); without a verified owner, preparation falls back to the borrowed folder.
+    /// build); when the public download is unavailable, preparation falls back to the borrowed folder.
     #[test]
-    fn signed_in_owner_prepares_from_pinned_store_over_other_launcher() {
+    fn public_download_prepares_from_pinned_store_over_other_launcher() {
         let dir = tempfile::tempdir().unwrap();
         let write = |rel: &str, data: &[u8]| {
             let path = dir.path().join(rel);
