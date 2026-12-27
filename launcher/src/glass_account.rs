@@ -54,6 +54,24 @@ impl Launcher {
             this.start_ely_sign_in();
             cx.notify();
         }));
+        let sign_out_button = keyboard(
+            div().id("account-ely-sign-out").flex().items_center().justify_center()
+                .h(px(42.)).px(px(16.)).rounded(px(9.)).bg(white(0.06))
+                .cursor_pointer().text_color(white(ink::FULL))
+                .child(tr("Sign out of Ely.by")),
+            &t,
+        ).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            match horizon_launcher::ely::sign_out() {
+                Ok(()) => {
+                    this.settings.auth_mode = backend::AuthMode::Offline;
+                    this.settings.ely_name = None;
+                    this.ely_status = Some(tr("Signed out of Ely.by."));
+                    this.save_settings();
+                }
+                Err(error) => this.ely_status = Some(error),
+            }
+            cx.notify();
+        }));
         let offline_button = keyboard(
             div().id("account-use-offline").flex().items_center().justify_center().gap(px(8.))
                 .h(px(42.)).px(px(16.)).rounded(px(9.))
@@ -72,7 +90,8 @@ impl Launcher {
                 .text_size(px(22.)).text_color(white(ink::FULL)).child(tr("Game account")))
             .child(ui::text(14., FontWeight::NORMAL, 0.65).line_height(px(21.))
                 .child(tr("Microsoft sign-in is not required. Choose an Ely.by account for Ely.by authentication, or play locally without an account.")))
-            .child(div().flex().flex_wrap().gap(px(10.)).child(ely_button).child(offline_button))
+            .child(div().flex().flex_wrap().gap(px(10.)).child(ely_button).child(offline_button)
+                .when(active_ely, |d| d.child(sign_out_button)))
             .child(div().flex().items_center().gap(px(10.))
                 .child(ui::text(13., FontWeight::SEMIBOLD, 0.8).child(tr("Offline username")))
                 .child(offline_field))

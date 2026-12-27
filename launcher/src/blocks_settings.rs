@@ -845,6 +845,21 @@ impl Launcher {
                 this.start_ely_sign_in();
                 cx.notify();
             }));
+        let sign_out = button("account-ely-sign-out", "Sign out of Ely.by", Kind::Ghost, &t)
+            .when(self.settings.auth_mode == backend::AuthMode::Ely, |b| {
+                b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    match horizon_launcher::ely::sign_out() {
+                        Ok(()) => {
+                            this.settings.auth_mode = backend::AuthMode::Offline;
+                            this.settings.ely_name = None;
+                            this.ely_status = Some(tr("Signed out of Ely.by."));
+                            this.save_settings();
+                        }
+                        Err(error) => this.ely_status = Some(error),
+                    }
+                    cx.notify();
+                }))
+            });
         let offline = button("account-use-offline", "Use Offline Mode", Kind::Ghost, &t)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.settings.auth_mode = backend::AuthMode::Offline;
@@ -854,7 +869,7 @@ impl Launcher {
             }));
         let provider = index_row(1, trf("Game account · {mode}", &[("mode", &mode)]),
             Some(div().child(tr("Ely.by uses account authentication. Offline Mode uses a local username and does not contact account services.")).into_any_element()),
-            Some(div().flex().gap(px(6.)).child(ely).child(offline).into_any_element()), &t);
+            Some(div().flex().gap(px(6.)).child(ely).child(offline).child(sign_out).into_any_element()), &t);
         let field = div().track_focus(&self.offline_name_focus)
             .child(crate::pad_nav::field(&self.offline_name_focus))
             .flex().items_center().w(px(220.)).h(px(30.)).px(px(10.))
