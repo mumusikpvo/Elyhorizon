@@ -1034,18 +1034,6 @@ impl Launcher {
         });
     }
 
-    /// The keychain answered after the launcher had given up on it (a wallet unlocked later than
-    /// [`account::KEYCHAIN_WAIT`]): the sign-ins it couldn't read are read again, without a restart.
-    /// Once a run, so a keychain that asks for every read can't keep the player in a loop.
-    pub(crate) fn read_after_late_keychain(&mut self) {
-        if self.late_keychain_read || account::late_answers() == 0 || !self.auth_busy.is_empty() {
-            return;
-        }
-        self.late_keychain_read = true;
-        self.read_owner();
-        self.load_auth_statuses(true);
-    }
-
     /// Only workers read the keychain or contact authentication services. Cached public status
     /// keeps drawing independent of keychain prompts, network timeouts and refresh operations.
     /// `renew_due`: renew a token with less than [`account::RENEW_AHEAD`] left, ahead of Play.
@@ -1176,28 +1164,6 @@ impl Launcher {
     pub(crate) fn retry_pending_recheck(&mut self) {
         if let Some(uuid) = self.pending_recheck.take() {
             self.recheck_ownership(uuid);
-        }
-    }
-
-    /// Renews tokens ahead of Play: every few minutes when a token kept in the last statuses is
-    /// due ([`account::session::renew_ahead`]), and at once after the computer slept (the
-    /// message loop's wall clock jumped), when tokens may have run out meanwhile.
-    pub(crate) fn renew_ahead_of_play(&mut self) {
-        let wall = std::time::SystemTime::now();
-        let slept = woke_from_sleep(self.drained_at, wall);
-        self.drained_at = wall;
-        let periodic = self
-            .renew_checked
-            .is_none_or(|at| at.elapsed() >= RENEW_CHECK_EVERY);
-        if !slept && !periodic {
-            return;
-        }
-        self.renew_checked = Some(Instant::now());
-        let now = account::session::now_secs();
-        let due =
-            (self.auth_status.values()).any(|status| account::session::renew_ahead(status, now));
-        if slept || due {
-            self.load_auth_statuses(true);
         }
     }
 

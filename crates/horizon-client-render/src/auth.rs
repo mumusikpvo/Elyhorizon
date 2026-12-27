@@ -1,8 +1,7 @@
-//! The Microsoft account the launcher signed in, handed over in a session
-//! file (docs/microsoft-account.md), and the Minecraft services call
-//! online-mode servers need: authlib's MinecraftServicesSessionService.joinServer
-//! through the services discovery document. The access token stays in this
-//! process's memory: it is never logged, printed or written anywhere.
+//! The game identity selected in Elyhorizon (Ely.by or Offline Mode), handed over
+//! in a short-lived private session file. Ely.by sessions use Ely.by's session
+//! service; offline sessions make no authentication-service requests. The access
+//! token stays in this process's memory: it is never logged, printed or written anywhere.
 use std::{
     path::Path,
     sync::{Arc, Mutex, OnceLock, TryLockError},
@@ -14,7 +13,7 @@ pub const DEFAULT_DISCOVERY: &str = "https://discovery.minecraftservices.com/min
 /// A session file older than this is refused: it can't be replayed later.
 const MAX_SESSION_FILE_AGE: Duration = Duration::from_secs(120);
 
-/// A signed-in account (vanilla's User with type msa).
+/// A game identity: Ely.by, local Offline Mode, or a legacy MSA session.
 pub struct AuthSession {
     pub name: String,
     pub uuid: u128,
@@ -59,7 +58,7 @@ impl AuthSession {
     pub fn access_token(&self) -> &str {
         &self.access_token
     }
-    /// The session file's JSON: {"name", "uuid", "access_token", "user_type": "msa", "xuid"}.
+    /// The one-use session JSON. `user_type` is `ely`, `offline`, or legacy `msa`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let v: serde_json::Value =
             serde_json::from_str(text).map_err(|_| "the session is not valid JSON")?;

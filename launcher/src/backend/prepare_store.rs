@@ -75,12 +75,12 @@ pub(super) struct PrepareMinecraft<'a> {
 pub(super) fn prepare_minecraft_dir(
     request: &PrepareMinecraft<'_>,
     fetch: sources::Fetch,
-    owner_download: MojangDownloader<'_>,
+    public_download: MojangDownloader<'_>,
     log: &dyn Fn(String),
 ) -> Result<PathBuf, String> {
     if request.from == MinecraftFrom::Mojang {
         // Straight from Mojang (what is already there and whole is kept), without an account check.
-        owner_download(request.pins, request.own, fetch, log)
+        public_download(request.pins, request.own, fetch, log)
             .into_result()
             .map_err(|e| e.trim_start_matches("\n  • ").to_string())?;
         return Ok(request.own.to_path_buf());
@@ -88,7 +88,7 @@ pub(super) fn prepare_minecraft_dir(
     // Prefer Horizon's own hash-checked pinned store after a successful public download so a borrowed
     // launcher folder with a reissued version file or changed library build cannot break
     // preparation. Fall back to borrowed folders only when the public download is unavailable.
-    match owner_download(request.pins, request.own, fetch, log) {
+    match public_download(request.pins, request.own, fetch, log) {
         MojangDownload::Ok => Ok(request.own.to_path_buf()),
         MojangDownload::Failed(e) => Err(e.trim_start_matches("\n  • ").to_string()),
         MojangDownload::Unavailable(refusal) => {
@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(chosen_dir, own);
         assert!(
             !linked.exists(),
-            "verified owner should not link the borrowed launcher folder"
+            "a successful public download should not link the borrowed launcher folder"
         );
         assert_eq!(
             sources::sha1_file(&own.join("versions/26.3/26.3.json")).as_deref(),
@@ -291,7 +291,7 @@ mod tests {
         .unwrap();
         assert_eq!(reused_dir, own);
 
-        // (c) Successful public download whose download fails returns that error instead of falling
+        // (c) A failed public download returns its error instead of falling
         // back to the borrowed folder.
         let failed_download = |_: &sources::Pins, _: &Path, _: sources::Fetch, _: &dyn Fn(String)| {
             MojangDownload::Failed(
@@ -318,7 +318,7 @@ mod tests {
         assert!(failed.contains("network down"), "{failed}");
         assert!(!linked.exists());
 
-        // (d) Unavailable public download (not signed in / offline): falls back to the borrowed folder.
+        // (d) Unavailable public download: falls back to the borrowed folder.
         let own_empty = dir.path().join("own-empty");
         let known_no_own = vec![
             ("Horizon's own download", own_empty.clone()),

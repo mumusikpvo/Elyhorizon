@@ -911,7 +911,6 @@ impl Launcher {
             // the answer.
             changed = true;
         }
-        self.renew_ahead_of_play();
         // A Play that waited for its version, or for another start (a pre-launch command's
         // Stop among it) to finish, starts as soon as nothing else is starting.
         changed |= self.start_queued_play();

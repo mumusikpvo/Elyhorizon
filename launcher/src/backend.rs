@@ -2659,8 +2659,8 @@ fn download_minecraft_public(
 }
 
 /// Downloads Minecraft `id` (any version on Mojang's list, its version file's sha1 from it) into
-/// Horizon's own game folder, in the official launcher's layout, for an account that owns the
-/// game (asked again now). Returns that folder.
+/// Horizon's own game folder, in the official launcher's layout, for Ely.by or Offline Mode.
+/// Returns that folder.
 pub fn download_minecraft_version(
     id: &str,
     manifest_sha1: &str,
@@ -2911,7 +2911,7 @@ pub enum MinecraftFrom {
     /// Horizon's own pinned store (downloaded/reused from Mojang) when a signed-in account
     /// verifiably owns the game; otherwise the player's own install (any launcher's).
     Install,
-    /// Mojang, for the signed-in account that owns the game ("Download and prepare").
+    /// Mojang's public game files ("Download and prepare").
     Mojang,
 }
 
