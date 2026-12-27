@@ -978,6 +978,12 @@ mod tests {
         assert!(AuthSession::parse(r#"{"name":"A","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"t","user_type":"legacy"}"#).is_err());
         let s = AuthSession::parse(r#"{"name":"A","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"t","xuid":"25"}"#).unwrap();
         assert_eq!(s.xuid.as_deref(), Some("25"));
+        let ely = AuthSession::parse(
+            r#"{"name":"ElyPlayer","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"ely-token","user_type":"ely"}"#,
+        ).unwrap();
+        assert!(ely.ely);
+        assert!(!ely.offline);
+        assert_eq!(ely.access_token(), "ely-token");
         let offline = AuthSession::parse(
             r#"{"name":"LocalPlayer","uuid":"069a79f444e94726a5befca90e38aaf5","user_type":"offline"}"#,
         ).unwrap();
