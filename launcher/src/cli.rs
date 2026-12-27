@@ -127,14 +127,6 @@ enum ServersCmd {
 enum AccountCmd {
     /// Legacy Microsoft account records from older versions (read-only compatibility)
     List,
-    /// Legacy Microsoft sign-in (disabled; use Ely.by or Offline Mode in Settings)
-    #[command(hide = true)]
-    SignIn {
-        /// Sign this account (name or UUID) in again: another Microsoft account is refused and
-        /// who plays stays the same
-        #[arg(long = "for")]
-        target: Option<String>,
-    },
     /// Renew an account's session now, even when its access token is still fresh
     Refresh { who: String },
     /// Sign out and remove this account's tokens from the launcher's secrets file on macOS or its credential store on other systems
@@ -2354,62 +2346,6 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
             } else {
                 println!("{}: {}", status.label(), status.message);
             }
-        }
-        AccountCmd::SignIn { target: Some(who) } => {
-            let a = find(&accounts, &who)?;
-            let sign_in = account::SignIn::start_for(a.clone());
-            let mut shown = false;
-            let signed_in = loop {
-                match sign_in.state() {
-                    account::SignInState::Code(code) if !shown => {
-                        shown = true;
-                        if as_json {
-                            json(serde_json::json!({
-                                "link": code.verification_uri,
-                                "code": code.user_code,
-                            }));
-                        } else {
-                            eprintln!(
-                                "To sign {} in again, open {} in a browser and enter the code {}",
-                                a.name, code.verification_uri, code.user_code
-                            );
-                        }
-                    }
-                    account::SignInState::Done(result) => break result?,
-                    _ => {}
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            };
-            kept_after_exit(&signed_in)?;
-            if as_json {
-                json(serde_json::json!({ "signed_in": signed_in.uuid }));
-            } else {
-                println!("Signed in as {} again.", signed_in.name);
-            }
-        }
-        AccountCmd::SignIn { target: None } => {
-            // Through `SignIn` like the targeted path: it reloads the accounts
-            // under the account lock when the browser approves, so accounts
-            // signed in/out or selected meanwhile (GUI, another CLI) survive.
-            // Adding to the copy loaded at entry here would save it stale.
-            let sign_in = account::SignIn::start();
-            let mut shown = false;
-            let signed_in = loop {
-                match sign_in.state() {
-                    account::SignInState::Code(code) if !shown => {
-                        shown = true;
-                        eprintln!(
-                            "To sign in, open {} in a browser and enter the code {}",
-                            code.verification_uri, code.user_code
-                        );
-                    }
-                    account::SignInState::Done(result) => break result?,
-                    _ => {}
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            };
-            kept_after_exit(&signed_in)?;
-            println!("Signed in as {}.", signed_in.name);
         }
         AccountCmd::SignOut { who } => {
             let a = find(&accounts, &who)?;
