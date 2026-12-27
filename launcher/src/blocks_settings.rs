@@ -833,424 +833,63 @@ impl Launcher {
         );
     }
 
-    /// Settings' Microsoft accounts: who is signed in and plays, the sign-in with its code. The
-    /// rows are numbered from 01; returns them and how many there are.
+    /// The selected identity provider and the Offline Mode player name.
     pub(crate) fn account_rows(&mut self, cx: &mut Context<Self>) -> (Div, usize) {
         let t = self.theme;
-        let (mut rows, mut n) = self.microsoft_rows(cx);
-        n += 1;
-        let (title, detail, action) = self.sign_in_parts(cx);
-        rows = rows.child(index_row(
-            n,
-            title,
-            Some(detail.into_any_element()),
-            action,
-            &t,
-        ));
-        (rows, n)
-    }
-
-    /// The Microsoft accounts signed in here: each one's head, name and state, Play as,
-    /// Refresh and Sign out.
-    pub(crate) fn microsoft_rows(&mut self, cx: &mut Context<Self>) -> (Div, usize) {
-        let t = self.theme;
-        let mut rows = div().flex().flex_col();
-        let mut n = 0;
-        let selected = self.accounts.selected.clone();
-        for (i, a) in self.accounts.accounts.clone().into_iter().enumerate() {
-            let plays = selected.as_ref() == Some(&a.uuid);
-            let uuid = a.uuid.clone();
-            let mut actions = div().flex().gap(px(4.));
-            // No "Play offline" button: clearing the selection means the first
-            // account (see `launch_for_game`), so it played online as that
-            // account — and the launcher does not offer offline play on its own
-            // (docs/microsoft-account.md). The playing row needs no action here.
-            if !plays {
-                let uuid = uuid.clone();
-                actions = actions.child(
-                    button(format!("select-{i}"), "Play as", Kind::Secondary, &t).on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.play_as(&uuid);
-                            cx.notify();
-                        }),
-                    ),
-                );
-            }
-            let sign_in_progress = self
-                .sign_in_target
-                .as_ref()
-                .filter(|a| a.uuid == uuid)
-                .and_then(|_| match self.sign_in_state.as_ref() {
-                    Some(SignInState::Starting) => Some("Asking Microsoft…"),
-                    Some(SignInState::Code(_)) => Some("Waiting for browser sign-in…"),
-                    Some(SignInState::Working(phase)) => Some(phase.label()),
-                    _ => None,
-                });
-            let progress = sign_in_progress
-                .or_else(|| self.auth_progress.get(&uuid).map(|phase| phase.label()));
-            let busy = self.auth_busy.contains_key(&uuid) || sign_in_progress.is_some();
-            let status = self.auth_status.get(&uuid);
-            let needs_sign_in =
-                status.is_some_and(|s| s.state == account::session::State::SignInRequired);
-            let refresh_id = uuid.clone();
-            let refresh = button(
-                format!("refresh-{i}"),
-                if busy {
-                    "Checking…"
-                } else if needs_sign_in {
-                    "Sign in again"
-                } else {
-                    "Refresh"
-                },
-                Kind::Ghost,
-                &t,
-            );
-            actions = actions.child(if busy {
-                disabled(refresh)
-            } else {
-                refresh.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if needs_sign_in {
-                        this.re_sign_in(&refresh_id);
-                    } else {
-                        this.refresh_account(refresh_id.clone());
-                    }
-                    cx.notify();
-                }))
-            });
-            let sign_out = button(format!("sign-out-{i}"), "Sign out", Kind::Ghost, &t);
-            actions = actions.child(if busy {
-                disabled(sign_out)
-            } else {
-                sign_out.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let Some(generation) = this.begin_auth_job(&uuid) else {
-                        return;
-                    };
-                    let (tx, uuid) = (this.tx.clone(), uuid.clone());
-                    std::thread::spawn(move || {
-                        let _ = tx.send(Msg::AccountProgress(
-                            uuid.clone(),
-                            generation,
-                            account::session::Phase::SigningOut,
-                        ));
-                        let result = Accounts::sign_out(account::store(), &uuid)
-                            .map(|accounts| accounts.has_owner(account::store()));
-                        let _ = tx.send(Msg::AccountRemoved(uuid, generation, result));
-                    });
-                    cx.notify();
-                }))
-            });
-            n += 1;
-            rows = rows.child(account_row(
-                Some(
-                    self.profile_heads
-                        .draw(Some(&a.uuid), 32., slot_radius(), self.scale, &t),
-                ),
-                a.name.clone(),
-                Some(
-                    div()
-                        .child(tr(if plays {
-                            "Microsoft account · plays"
-                        } else {
-                            "Microsoft account"
-                        }))
-                        .child(account_status_line(status, progress, &t))
-                        .when(!busy, |row| {
-                            row.when_some(status.filter(|s| s.message != s.label()), |row, s| {
-                                row.child(div().child(tr(&s.message).to_string()))
-                            })
-                        })
-                        .into_any_element(),
-                ),
-                actions,
-                &t,
-            ));
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(player) = self.accounts.selected() {
-            rows = rows.child(self.sign_in_storage(player, cx));
-        }
-        (rows, n)
-    }
-
-    /// Keep a storage change separate from signing in and from adding a shortcut.
-    #[cfg(target_os = "linux")]
-    fn sign_in_storage(&self, player: &account::Account, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let pending = matches!(self.storage_note, Some((_, None)));
-        let action = |id: &'static str, label: &'static str, keep: bool, cx: &mut Context<Self>| {
-            let item = button(id, label, Kind::Secondary, &t);
-            let uuid = player.uuid.clone();
-            if pending || self.auth_busy.contains_key(&uuid) {
-                return disabled(item);
-            }
-            item.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if matches!(this.storage_note, Some((_, None))) {
-                    return;
-                }
-                let Some(generation) = this.begin_auth_job(&uuid) else {
-                    return;
-                };
-                this.storage_note = Some((uuid.clone(), None));
-                let (tx, uuid) = (this.tx.clone(), uuid.clone());
-                std::thread::spawn(move || {
-                    let store = account::store();
-                    let message = match store.keep_for_game_mode(&uuid, keep) {
-                        Err(error) => error,
-                        Ok(()) if keep => tr("Saved for Game Mode.").into(),
-                        Ok(()) => tr("Using the default keyring policy.").into(),
-                    };
-                    // A wallet deletion warning can also mean the file was saved.
-                    let status = account::session::status(store, &uuid);
-                    let _ = tx.send(Msg::AccountStorage(uuid, generation, message, status));
-                });
+        let mode = match self.settings.auth_mode {
+            backend::AuthMode::Offline => tr("Offline Mode"),
+            backend::AuthMode::Ely => tr("Ely.by"),
+        };
+        let ely = button("account-ely-sign-in", "Sign in with Ely.by", Kind::Secondary, &t)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.start_ely_sign_in();
+                cx.notify();
+            }));
+        let offline = button("account-use-offline", "Use Offline Mode", Kind::Ghost, &t)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.settings.auth_mode = backend::AuthMode::Offline;
+                this.save_settings();
+                this.ely_status = Some(tr("Offline Mode selected."));
+                cx.notify();
+            }));
+        let provider = index_row(1, trf("Game account · {mode}", &[("mode", &mode)]),
+            Some(div().child(tr("Ely.by uses account authentication. Offline Mode uses a local username and does not contact account services.")).into_any_element()),
+            Some(div().flex().gap(px(6.)).child(ely).child(offline).into_any_element()), &t);
+        let field = div().track_focus(&self.offline_name_focus)
+            .child(crate::pad_nav::field(&self.offline_name_focus))
+            .flex().items_center().w(px(220.)).h(px(30.)).px(px(10.))
+            .bg(if self.offline_name_focused { t.accent.opacity(0.12) } else { t.well })
+            .font_family(theme::MONO).text_size(px(12.)).cursor_text()
+            .child(line_edit::content_in_width(&self.offline_name_input, &t, self.offline_name_focused, "Player name"))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.offline_name_focused = true;
+                window.focus(&this.offline_name_focus, cx);
                 cx.notify();
             }))
-        };
-        let mut row = div().flex().flex_col().gap(px(8.)).py(px(8.))
-            .child(text(theme::CAPTION).text_color(t.muted).child(trf(
-                "Game Mode may not unlock your keyring. Save {name}’s sign-in in an encrypted file on this device instead? Other apps running as you could read it.",
-                &[("name", &player.name)])))
-            .child(div().flex().flex_wrap().gap(px(4.))
-                .child(action("keep-sign-in", "Save for Game Mode", true, cx))
-                .child(action("restore-sign-in", "Use keyring", false, cx)));
-        if let Some((_, note)) = self
-            .storage_note
-            .as_ref()
-            .filter(|(id, note)| id == &player.uuid || note.is_none())
-        {
-            row = row.child(
-                text(theme::CAPTION)
-                    .child(note.clone().unwrap_or_else(|| tr("Saving sign-in…").into())),
-            );
-        }
-        row
-    }
-
-    /// Adding a Microsoft account, or signing one in again: what the row is called, what is
-    /// happening (the code to enter, a problem), and its buttons.
-    pub(crate) fn sign_in_parts(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> (String, Div, Option<AnyElement>) {
-        let t = self.theme;
-        let configured = account::client_id().is_some();
-        let busy = matches!(
-            self.sign_in_state,
-            Some(SignInState::Starting | SignInState::Code(_) | SignInState::Working(_))
-        );
-        let detail = match &self.sign_in_state {
-            _ if !configured => div().child(tr(account::NOT_CONFIGURED)),
-            Some(SignInState::Starting) => div().child(tr("Asking Microsoft…")),
-            Some(SignInState::Working(phase)) => div().child(tr(phase.label())),
-            Some(SignInState::Code(code)) => div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(trf(
-                    "Open {link} in your browser and enter this code:",
-                    &[("link", &code.verification_uri)],
-                ))
-                .child(
-                    text(theme::HEADING)
-                        .font_family(theme::MONO)
-                        .text_color(t.ink)
-                        .child(code.user_code.clone()),
-                )
-                .when(!microsoft::has_private_window(), |col| {
-                    col.child(tr("Open this link in a private window to pick another account."))
-                })
-                .child({
-                    let uri = code.verification_uri.clone();
-                    div().flex().child(
-                        button(
-                            "sign-in-other",
-                            "Use a different Microsoft account",
-                            Kind::Ghost,
-                            &t,
-                        )
-                        .on_click(move |_, _, cx| microsoft::use_different_account(&uri, cx)),
-                    )
-                }),
-            Some(SignInState::Done(Ok(a))) => {
-                div().child(trf("Signed in as {name}.", &[("name", &a.name)]))
-            }
-            Some(SignInState::Done(Err(e))) => div()
-                .text_color(t.danger)
-                .child(self.sign_in_error(e)),
-            None if self.accounts.accounts.is_empty() => div().child(tr(
-                "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.",
-            )),
-            None => div().child(tr("Add another account.")),
-        };
-        let detail = if let Some(target) = &self.sign_in_target {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(trf(
-                    "Use the Microsoft account for {name}.",
-                    &[("name", &target.name)],
-                ))
-                .child(detail)
-        } else {
-            detail
-        };
-        let detail = match self.keychain.clone() {
-            Some(said) if !self.accounts.accounts.is_empty() => div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(detail)
-                .child(div().child(said)),
-            _ => detail,
-        };
-        let action = if !configured {
-            None
-        } else if let Some(SignInState::Code(code)) = &self.sign_in_state {
-            let (uri, user_code) = (code.verification_uri.clone(), code.user_code.clone());
-            let (private_uri, link_uri) = (uri.clone(), uri.clone());
-            // A private window picks the account; without one the link is for the player to carry over.
-            let private = if microsoft::has_private_window() {
-                button(
-                    "sign-in-private",
-                    "Open in private window",
-                    Kind::Secondary,
-                    &t,
-                )
-                .on_click(move |_, _, cx| microsoft::open_private(&private_uri, cx))
-            } else {
-                button("sign-in-copy-link", "Copy link", Kind::Secondary, &t).on_click(
-                    move |_, _, cx| {
-                        copy_to_clipboard(cx, gpui::ClipboardItem::new_string(link_uri.clone()))
-                    },
-                )
-            };
-            Some(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .child(
-                        button("sign-in-copy", "Copy code", Kind::Secondary, &t).on_click(
-                            move |_, _, cx| {
-                                copy_to_clipboard(
-                                    cx,
-                                    gpui::ClipboardItem::new_string(user_code.clone()),
-                                )
-                            },
-                        ),
-                    )
-                    .child(private)
-                    .child(
-                        button("sign-in-open", "Open link", Kind::Secondary, &t)
-                            .on_click(move |_, _, cx| cx.open_url(&uri)),
-                    )
-                    .child(
-                        button("sign-in-cancel", "Cancel", Kind::Ghost, &t).on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.cancel_sign_in();
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .into_any_element(),
-            )
-        } else if busy {
-            Some(
-                button("sign-in-cancel-working", "Cancel", Kind::Ghost, &t)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.cancel_sign_in();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            )
-        } else if self.sign_in_needs_restart() {
-            Some(
-                button("sign-in-restart", "Restart now", Kind::Secondary, &t)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.restart_for_sign_in(cx);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            )
-        } else {
-            let target = self.sign_in_target.as_ref().map(|a| a.uuid.clone());
-            let targeted = target.is_some();
-            // Re-signing one account names it; adding one is Microsoft's own button.
-            let sign_in = if targeted {
-                button("sign-in", "Sign in again", Kind::Secondary, &t)
-            } else {
-                microsoft::sign_in_button("sign-in", &t)
-            };
-            let mut actions = div().flex().gap(px(4.)).child(sign_in.on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    if let Some(uuid) = &target {
-                        this.re_sign_in(uuid);
-                    } else {
-                        this.start_sign_in();
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                match line_edit::handle(&mut this.offline_name_input, ev, cx) {
+                    line_edit::Key::Pass => return,
+                    line_edit::Key::Escape => {
+                        this.offline_name_input = line_edit::LineEdit::new(this.settings.offline_name.clone(), 16, 32);
+                        this.offline_name_focused = false;
+                        window.blur(cx);
                     }
-                    cx.notify();
-                },
-            )));
-            if targeted {
-                actions = actions.child(
-                    button("sign-in-cancel-target", "Cancel", Kind::Ghost, &t).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.cancel_sign_in();
-                            cx.notify();
-                        }),
-                    ),
-                );
-            }
-            Some(actions.into_any_element())
-        };
-        let title = match &self.sign_in_target {
-            Some(target) => trf("Sign in again as {name}", &[("name", &target.name)]),
-            None if self.accounts.accounts.is_empty() => tr("Microsoft account").to_owned(),
-            None => tr("Another account").to_owned(),
-        };
-        (title, detail, action)
+                    line_edit::Key::Edited => {
+                        this.settings.offline_name = this.offline_name_input.text().to_string();
+                        this.save_settings();
+                    }
+                    _ => {}
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        let field = line_edit::mouse(field, cx, |this| &mut this.offline_name_input);
+        let username = index_row(2, tr("Offline username"),
+            Some(div().child(tr("Use 1–16 letters, numbers or underscores.")).into_any_element()),
+            Some(field.into_any_element()), &t);
+        (div().flex().flex_col().child(provider).child(username), 2)
     }
-}
 
-/// The Horizon row's status: an available update wins, then an in-flight
-/// check, then the last error, then the last check's outcome.
-fn horizon_row_status(
-    available: Option<&str>,
-    error: Option<&str>,
-    checked: bool,
-    checking: bool,
-) -> String {
-    match available {
-        Some(version) => trf("{version} available", &[("version", version)]),
-        None if checking => tr("Checking…").to_string(),
-        None => match error {
-            Some(e) => e.to_string(),
-            None if checked => tr("Up to date").to_string(),
-            None => tr("Checking…").to_string(),
-        },
-    }
-}
-
-/// The launcher row's status while no self-update is running: an available
-/// update wins, then an in-flight check, then the last check's outcome.
-fn launcher_idle_status(
-    available_version: Option<&str>,
-    checked: bool,
-    checking: bool,
-    has_error: bool,
-) -> String {
-    match available_version {
-        Some(version) => format!(
-            "{}  ·  {}",
-            backend::VERSION,
-            trf("{version} available", &[("version", version)])
-        ),
-        None if checking => format!("{}  ·  {}", backend::VERSION, tr("Checking…")),
-        None if checked && !has_error => {
-            format!("{}  ·  {}", backend::VERSION, tr("up to date"))
-        }
-        None => backend::VERSION.to_string(),
-    }
 }
 
 #[cfg(test)]
