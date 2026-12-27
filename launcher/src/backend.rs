@@ -5666,7 +5666,7 @@ pub use game_start::{
 };
 
 mod settings;
-pub use settings::{Appearance, Settings, WhilePlaying};
+pub use settings::{Appearance, AuthMode, Settings, WhilePlaying};
 
 #[cfg(test)]
 #[path = "backend/java_tests.rs"]

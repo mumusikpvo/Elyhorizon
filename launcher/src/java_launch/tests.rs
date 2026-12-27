@@ -23,6 +23,8 @@ fn player() -> Player {
         uuid: "069a79f444e94726a5befca90e38aaf5".into(),
         token: "mc-token".into(),
         xuid: "2535400000000000".into(),
+        user_type: "msa".into(),
+        authlib_injector: None,
     }
 }
 
@@ -63,6 +65,25 @@ fn modern() -> Value {
             {"name": "a:common:1-again", "downloads": {"artifact": {"path": "a/common/1/common-1.jar"}}}
         ]
     })
+}
+
+#[test]
+fn ely_by_profiles_add_the_pinned_authlib_injector_agent() {
+    let dir = scratch("ely-agent");
+    let mc = dir.join("mc");
+    let game = dir.join("game");
+    let natives = dir.join("natives");
+    let java = dir.join("java");
+    let mut p = player();
+    p.user_type = "legacy".into();
+    p.authlib_injector = Some(dir.join("authlib-injector-1.2.8.jar"));
+    let launch = Launch {
+        minecraft: &mc, game_dir: &game, natives: &natives, java: &java,
+        memory_mb: 2048, jvm_args: &[], player: &p, os: "linux", window: None, server: None,
+    };
+    let args = args(&command(&modern(), &launch).unwrap());
+    assert!(args.contains(&format!("-javaagent:{}=ely.by", p.authlib_injector.as_ref().unwrap().display())));
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]

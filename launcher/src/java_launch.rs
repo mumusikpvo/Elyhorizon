@@ -14,12 +14,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Who plays: the account's name, UUID, Minecraft access token and Xbox user id.
+/// Who plays: the profile identity and the authlib account type used by the game.
 pub struct Player {
     pub name: String,
     pub uuid: String,
     pub token: String,
     pub xuid: String,
+    pub user_type: String,
+    /// Pinned Ely.by authlib-injector, present only for Ely.by Java-instance launches.
+    pub authlib_injector: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Player {
@@ -383,7 +386,7 @@ pub fn command(version: &Value, launch: &Launch) -> Result<Command, String> {
         ("auth_session", format!("token:{}:{}", p.token, p.uuid)),
         ("auth_xuid", p.xuid.clone()),
         ("clientid", String::new()),
-        ("user_type", "msa".into()),
+        ("user_type", p.user_type.clone()),
         ("user_properties", "{}".into()),
         ("version_name", id.to_string()),
         (
@@ -434,6 +437,9 @@ pub fn command(version: &Value, launch: &Launch) -> Result<Command, String> {
         // Whatever the logging setup, never look names up in log messages.
         "-Dlog4j2.formatMsgNoLookups=true".to_string(),
     ];
+    if let Some(agent) = &p.authlib_injector {
+        jvm.push(format!("-javaagent:{}=ely.by", path(agent)));
+    }
     let logging = &version["logging"]["client"];
     if let (Some(arg), Some(file)) = (logging["argument"].as_str(), logging["file"]["id"].as_str())
     {

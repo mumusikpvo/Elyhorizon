@@ -405,6 +405,8 @@ fn a_real_installer_installs() {
         uuid: "00000000000000000000000000000000".into(),
         token: "none".into(),
         xuid: String::new(),
+        user_type: "legacy".into(),
+        authlib_injector: None,
     };
     let command = crate::java_launch::command(
         &version,

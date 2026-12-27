@@ -1,4 +1,4 @@
-//! Choosing the Minecraft folder a preparation reads from: verified signed-in owners prepare from
+//! Choosing the Minecraft folder a preparation reads from: public Mojang downloads populate
 //! Horizon's own hash-checked pinned store before falling back to borrowed launcher folders.
 
 use super::{incomplete_or_not_found, MinecraftFrom};
@@ -33,13 +33,13 @@ pub(super) fn assets_folder(
     }
 }
 
-/// Result of trying to download or verify the pinned version in Horizon's own store for an owner.
+/// Result of trying to download or verify the pinned version in Horizon's own store.
 pub(super) enum OwnerDownload {
-    /// A verified signed-in owner's pinned store is ready.
+    /// Horizon's pinned store is ready.
     Ok,
-    /// A verified signed-in owner is present, but downloading from Mojang failed.
+    /// The download from Mojang failed.
     Failed(String),
-    /// No verified signed-in owner is available (not signed in, doesn't own, or offline).
+    /// The download is unavailable; a borrowed launcher folder may still be used.
     Unavailable(String),
 }
 
