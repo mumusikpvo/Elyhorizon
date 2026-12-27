@@ -24,7 +24,7 @@ WORKFLOW = ROOT / ".github/workflows/launcher.yml"
 HOSTED = re.compile(r"^(ubuntu-(latest|\d+\.\d+)|windows-(latest|\d+|11-vs\d+-arm)|macos-(latest|\d+(-intel)?))$")
 # Repository variables as a configured repository has them: with them empty, signing would never be reached anyway.
 VARS = {"MAC_RUNNER": "own-mac-runner", "MACOS_SIGN_IDENTITY": "Developer ID Application: Test (TEAM)",
-        "RELEASES_PAUSED": "", "HORIZON_MSA_CLIENT_ID": "client",
+        "RELEASES_PAUSED": "", "HORIZON_ELY_CLIENT_ID": "client",
         "SIGNPATH_ORGANIZATION_ID": "test-org", "SIGNPATH_PROJECT_SLUG": "horizon-launcher",
         "SIGNPATH_SIGNING_POLICY_SLUG": "release-signing"}
 BUILD_SECRETS = {"HORIZON_CURSEFORGE_API_KEY"}
