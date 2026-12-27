@@ -132,7 +132,6 @@ and Windows: the zip, Windows also `horizon-launcher-setup.exe`), put `horizon-l
 
 ```sh
 horizon-launcher install latest
-horizon-launcher Settings → Account (choose Ely.by or Offline Mode)
 horizon-launcher prepare --download
 horizon-launcher servers set-up
 horizon-launcher servers create --name "My server" --player Alex --accept-eula
@@ -140,7 +139,7 @@ horizon-launcher servers run "My server" -- start
 ```
 
 Ely.by sign-in opens a browser using OAuth with PKCE; Offline Mode requires no account. `prepare --download` downloads public Mojang game files without an ownership check
-again and, for an owner, downloads the pinned 26.4.1 files from Mojang itself — the version file, client jar,
+again and downloads the pinned 26.4.1 files from Mojang itself — the version file, client jar,
 libraries and assets, each checked against Mojang's size and SHA-1. It downloads the server jar too (the
 `downloads.server` entry of that same version file, SHA-1 checked), and it runs on a Java 25 it finds on the
 host or on Mojang's own runtime, which it downloads when none is installed; on Linux x86-64 that Java download
