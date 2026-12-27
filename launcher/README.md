@@ -191,7 +191,7 @@ The opening, then Play ([clip](docs/opening.webm)):
   [instance] [--remove]`; `HORIZON_LAUNCHER_DESKTOP` points it at another folder.
 - **Steam shortcuts on Linux**. Edit an instance and choose **Add to Steam** for that
   instance or for Horizon Launcher. In the blocky look, use the Instance row on Home.
-  The shortcut uses the selected [Microsoft account](../docs/microsoft-account.md).
+  The shortcut uses the selected [Ely.by or Offline Mode identity](../docs/elyby-account.md).
   On SteamOS with one Steam account, Horizon asks the running client to import new
   shortcuts through the same desktop action as Dolphin. Check the library to confirm.
   For other native Linux installations, multiple profiles, or any change to an existing
@@ -205,12 +205,10 @@ The opening, then Play ([clip](docs/opening.webm)):
   a private `shortcuts.horizon-*.bak` beside each existing `shortcuts.vdf` before replacing
   it. Don't start Steam or run another shortcut editor during the change. To restore,
   exit Steam and copy the matching backup over `shortcuts.vdf`.
-- **Accounts and quick switch**: the top bar's account chip opens a menu of the signed-in
-  Microsoft accounts. Picking one plays as it from the next Play; that account must own the game
-  ([Microsoft accounts](#microsoft-accounts)). There are no offline names: the project decided
-  that Horizon plays only with a Microsoft account that owns Minecraft: Java Edition. The
-  Console's Share log takes the account names out of the log. `horizon-launcher account select
-  <name>`.
+- **Game identity**: choose Ely.by or Offline Mode in Settings → Account. Ely.by uses browser
+  OAuth with PKCE; Offline Mode uses a local player name and deterministic offline UUID. Neither
+  mode requires Microsoft sign-in or a Microsoft ownership check. See
+  [Ely.by and Offline Mode](../docs/elyby-account.md).
 - **Accent and Home background**: on top of Dark, Light or System, Settings > Launcher picks an
   accent (Horizon's violet, blue, teal, green, amber, red or pink, any hue, or any colour typed as
   hex in the dark look) and a picture of the player's own behind Home (PNG, JPEG or WebP, cropped
@@ -469,10 +467,7 @@ and don't set `%ERRORLEVEL%` / `$LASTEXITCODE`. Scripts that need the exit code 
     horizon-launcher game-args [<line>]             show or set the extra arguments the game starts with
     horizon-launcher update [--check]               Horizon and the launcher
     horizon-launcher logs [--lines N] [--crash|--launcher]     the game's log, its newest crash report or the launcher log
-    horizon-launcher account [list]                 the Microsoft accounts signed in (* = plays)
-    horizon-launcher account sign-in                sign in in your browser with a code
-    horizon-launcher account sign-out <name>
-    horizon-launcher account select <name>          play as this account
+    horizon-launcher account [list]                 legacy Microsoft records (read-only; sign-in disabled)
     horizon-launcher instance [list]                the instances and their game folders (* = Play starts it)
     horizon-launcher instance create <name> [--copy <instance>]   empty, or a copy of one's worlds, options and packs
     horizon-launcher instance create <name> --minecraft <1.21.4|latest|latest-snapshot>   a Minecraft: Java Edition instance
@@ -565,37 +560,15 @@ refuses. Every other command keeps working.
 
 The window, the command line and the MCP server all call the same core, `src/backend.rs`.
 
-## Microsoft accounts
+## Game accounts
 
-The launcher starts the game only while a Microsoft account that owns Minecraft: Java Edition is
-signed in, as other launchers do: without one, Play (Home, instances, `horizon-launcher play`, the
-MCP's `play`) says "Sign in with a Microsoft account that owns Minecraft: Java Edition to play"
-and starts nothing. Settings → Accounts signs in: the launcher shows a code, you enter it at
-microsoft.com/link, and the launcher checks that the account owns the game. It asks again at every
-Play, with the token renewal; with no network the last answer stands, and a "doesn't own" blocks
-at once. The account that plays must own the game itself, and it plays online-mode servers under
-your own name and skin, LAN and offline-mode servers too. The game binary started directly (`horizon-client`,
-`horizon-ctl launch`), the harnesses and the servers don't go through this check. The launcher keeps tokens
-out of logs, command lines and `accounts.json`. The game gets its session in a private file it
-deletes as soon as it has read it.
+Elyhorizon supports **Ely.by** and **Offline Mode**. Select either in Settings → Account.
+Ely.by uses browser OAuth with PKCE and Ely.by's session service; Offline Mode uses a local
+player name and deterministic offline UUID. Neither mode requires Microsoft sign-in or a
+Microsoft ownership check. Mojang's public game files can be downloaded in either mode.
 
-- **Mac** — If your account used Keychain, choose **Sign in again** in Settings → Accounts once
-  for each account. Enter your Tailscale token again if you use it. Later updates keep both in
-  the encrypted `account-secrets.json` in the launcher data folder. It and `account-secrets.key`
-  have mode 0600. Programs running as you and anyone with a backup of both files can read the
-  credentials. Sign out removes the saved sign-in from the file. Horizon leaves old Keychain
-  entries untouched, so older versions may still have access.
-- **Windows** uses Credential Manager. **Linux and FreeBSD** use Secret Service. If it is
-  unavailable, Microsoft sign-ins stay in the encrypted file until the wallet answers again.
-  Without a keychain, Windows sign-ins and the Tailscale token on these systems last only
-  until the launcher closes.
-- **Linux** users can choose **Settings → Accounts → Save for Game Mode** to keep the selected
-  sign-in in the encrypted file until sign-out or **Use keyring**. Other apps running as you can
-  read it. See [Steam Deck Game Mode](../docs/microsoft-account.md#steam-deck-game-mode).
-
-Sign-in needs Horizon's own Azure app registration: its client ID is built in from
-`HORIZON_MSA_CLIENT_ID` (and `HORIZON_MSA_CLIENT_ID` at run time overrides it; empty = not
-configured). How it works: [docs/microsoft-account.md](../docs/microsoft-account.md).
+Legacy Microsoft account records are retained only for compatibility with older installations.
+They are not used by current game launches. See [Ely.by and Offline Mode](../docs/elyby-account.md).
 
 ## Logs and crash reports
 
