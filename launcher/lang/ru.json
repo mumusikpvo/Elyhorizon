@@ -2263,5 +2263,7 @@
   "Microsoft sign-in is not required. Choose an Ely.by account for Ely.by authentication, or play locally without an account.": "Вход через Microsoft не требуется. Выберите Ely.by для авторизации через Ely.by или играйте локально без учётной записи.",
   "Offline username must be 1–16 ASCII letters, numbers or underscores.": "Автономный ник должен содержать от 1 до 16 латинских букв, цифр или символов подчёркивания.",
   "--account is available only in Offline Mode; Ely.by uses the signed-in profile.": "Параметр --account доступен только в автономном режиме; Ely.by использует профиль, в который выполнен вход.",
-  "Choose Ely.by or Offline Mode under Settings → Account.": "Выберите Ely.by или автономный режим в Настройки → Учётная запись."
+  "Choose Ely.by or Offline Mode under Settings → Account.": "Выберите Ely.by или автономный режим в Настройки → Учётная запись.",
+  "Sign out of Ely.by": "Выйти из Ely.by",
+  "Signed out of Ely.by.": "Вы вышли из Ely.by."
 }
