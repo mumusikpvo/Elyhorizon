@@ -128,13 +128,16 @@ enum AccountCmd {
     /// Legacy Microsoft account records from older versions (read-only compatibility)
     List,
     /// Renew an account's session now, even when its access token is still fresh
+    #[command(hide = true)]
     Refresh { who: String },
     /// Sign out and remove this account's tokens from the launcher's secrets file on macOS or its credential store on other systems
+    #[command(hide = true)]
     SignOut {
         /// Its name or UUID
         who: String,
     },
     /// Play as this account
+    #[command(hide = true)]
     Select { who: String },
 }
 
