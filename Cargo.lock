@@ -2695,6 +2695,7 @@ dependencies = [
  "indexmap",
  "log",
  "lz4_flex",
+ "md-5",
  "miniz_oxide 0.8.9",
  "naga",
  "png",
