@@ -894,7 +894,7 @@ enum Cmd {
     Notes { tag: Option<String> },
     /// Show the website, roadmap and documentation links
     Links,
-    /// Microsoft accounts: list them (the default), sign in, sign out, or pick the one that plays
+    /// Legacy Microsoft account records from older launcher versions (read-only compatibility).
     Account {
         #[command(subcommand)]
         action: Option<AccountCmd>,

@@ -19,7 +19,7 @@ const SCOPE: &str = "XboxLive.signin offline_access";
 pub const NOT_CONFIGURED: &str = "Microsoft sign-in has been removed. Choose Ely.by or Offline Mode under Settings → Account.";
 /// What every Play says while no account in the launcher owns the game.
 pub const NEEDS_OWNER: &str =
-    "Sign in with a Microsoft account that owns Minecraft: Java Edition to play";
+    "Choose Ely.by or Offline Mode under Settings → Account to play.";
 const DOES_NOT_OWN: &str = "This account doesn't own Minecraft: Java Edition.";
 const NO_PROFILE: &str =
     "This account has no Minecraft profile yet. Create one at minecraft.net, then sign in again.";
@@ -2609,7 +2609,8 @@ impl Accounts {
     }
 }
 
-/// No account in the launcher owns Minecraft: Java Edition: the game must not start.
+/// A legacy Microsoft ownership check did not find an eligible account. Current game launches
+/// use Ely.by or Offline Mode and do not consult this compatibility result.
 #[derive(Debug, Default, PartialEq)]
 pub struct NoOwner {
     /// Why a sign-in couldn't be read, when the keyring didn't give it (#12179), or why the
@@ -2636,7 +2637,7 @@ impl NoOwner {
         format!(
             "{}. {}",
             tr(NEEDS_OWNER),
-            tr("Open Settings and sign in under Account.")
+            tr("Open Settings → Account and choose Ely.by or Offline Mode.")
         )
     }
 }
