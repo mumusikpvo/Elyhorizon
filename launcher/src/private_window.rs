@@ -1,17 +1,7 @@
-//! Open an OAuth authorization URL in the system browser. Ely.by uses a loopback redirect, so the
-//! account the browser is signed in to, and the device code flow has no way to ask for a picker.
-//! A private window has no Microsoft session, so the player signs in with the account they choose.
-//! This finds the player's default browser and opens a URL in its private window. No Azure app
-//! change is involved (#3786).
-//!
-//! Windows reads the `https` ProgId, macOS LaunchServices' handler for `https`, Linux
-//! `xdg-settings`. Safari has no private-window flag, so it counts as unsupported, like any
-//! browser not listed in [`Browser`]: the caller shows the link to copy instead.
-use std::io;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::OnceLock;
-
+//! Opens an OAuth authorization URL in the system browser. Ely.by uses a loopback redirect,
+//! so the launcher can receive the callback without asking the player to copy a device code.
+//! Private-window support is retained for compatibility with old account flows; the current
+//! Ely.by flow works with the normal browser session.
 /// Signs the player out of Microsoft in their normal browser, for "Use a different Microsoft account".
 pub const LOGOUT_URL: &str = "https://login.live.com/logout.srf";
 
