@@ -893,7 +893,6 @@ impl Launcher {
                     self.load_auth_statuses(false);
                     // Sign-in refuses accounts that don't own the game.
                     self.owner = Some(true);
-                    self.owner_screen_open = false;
                     // The sign-in opened the store already, so this doesn't wait for it.
                     self.keychain = account::no_keychain(&self.accounts.accounts);
                     self.client_error = account::no_keychain(std::slice::from_ref(account));
