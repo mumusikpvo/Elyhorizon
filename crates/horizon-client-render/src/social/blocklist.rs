@@ -81,6 +81,7 @@ pub(super) fn refresh() {
 fn fetch_block_list() -> Option<HashSet<u128>> {
     lock().next_acceptable = Some(Instant::now() + REQUEST_COOLDOWN);
     let session = auth::current()?;
+    if session.ely || session.offline { return None; }
     let doc = auth::discovery().ok()?;
     let url = auth::endpoint(&doc, "player", "getBlocklist")?;
     let answer = auth::agent()
