@@ -125,10 +125,10 @@ enum ServersCmd {
 }
 #[derive(Subcommand)]
 enum AccountCmd {
-    /// The signed-in accounts and which one plays
+    /// Legacy Microsoft account records from older versions (read-only compatibility)
     List,
-    /// Sign in with a Microsoft account in your browser (device code). Play needs one that owns
-    /// Minecraft: Java Edition
+    /// Legacy Microsoft sign-in (disabled; use Ely.by or Offline Mode in Settings)
+    #[command(hide = true)]
     SignIn {
         /// Sign this account (name or UUID) in again: another Microsoft account is refused and
         /// who plays stays the same
@@ -761,7 +761,7 @@ enum Cmd {
         #[arg(long)]
         version: Option<String>,
     },
-    /// Start the client (needs a signed-in Microsoft account that owns Minecraft: Java Edition)
+    /// Start the client using the identity selected under Settings → Account
     Play {
         /// Allow missing original Java asset/data jars to be downloaded from Modrinth
         #[arg(long)]
@@ -792,8 +792,7 @@ enum Cmd {
         /// --server-thread
         #[arg(long = "arg", value_name = "ARG", allow_hyphen_values = true)]
         arg: Vec<String>,
-        /// Play this launch as this signed-in account (its name or UUID), without changing
-        /// the one `account select` picked: several games can play as several accounts at once
+        /// Use this local player name for this launch (Offline Mode only)
         #[arg(long, value_name = "WHO")]
         account: Option<String>,
     },
@@ -2315,8 +2314,7 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                 }));
             } else if accounts.accounts.is_empty() {
                 println!(
-                    "No Microsoft account signed in. Play needs one that owns Minecraft: Java \
-                     Edition: horizon-launcher account sign-in"
+                    "No legacy Microsoft account records are saved. Choose Ely.by or Offline Mode under Settings → Account."
                 );
             } else {
                 for (a, status) in accounts.accounts.iter().zip(statuses) {
