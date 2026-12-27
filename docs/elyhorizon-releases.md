@@ -102,8 +102,8 @@ See [Apple's distribution guidance](https://developer.apple.com/macos/distributi
 Create an Ely.by **Desktop application** and set repository Actions Variable
 `HORIZON_ELY_CLIENT_ID` to its public ID. Do not use a Website registration, and do
 not supply a client secret. All platform jobs compile this safe public value
-into the executable. `HORIZON_MSA_CLIENT_ID` remains a separate public variable for
-Microsoft sign-in and is passed through unchanged.
+into the executable. Microsoft sign-in is no longer part of Elyhorizon; only
+`HORIZON_ELY_CLIENT_ID` is needed for account authentication.
 
 The project Desktop ID verified on 2026-11-07 is `elyherizondesktop`. Set that value
 in Actions Variables for this repository; other forks should register their own app.
@@ -130,8 +130,8 @@ It does not read an existing player's account list or delete an existing install
 The existing `tools/check_ely_oauth.py` preflight remains mandatory before packaging. A missing
 variable, wrong application ID, rejected public-client exchange or missing PKCE support stops the
 release job. `invalid_client` now includes the public ID and HTTP status, without provider bodies.
-Do not work around that failure using a secret. All four platform entries retain the Microsoft
-public ID from `vars.HORIZON_MSA_CLIENT_ID`.
+Do not work around that failure using a secret. The release workflow requires the public Ely.by
+client ID and does not require a Microsoft application ID.
 
 The macOS update regression compiles its own native Rust executable as its bundle fixture rather
 than re-signing a copy of Apple's system `/usr/bin/true`. The test still performs signing, ZIP

@@ -36,7 +36,6 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
       # Public Desktop registration, compiled into the EXE; never provide a client secret.
       HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
-      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
       HORIZON_TELEMETRY_URL: 'off'
       HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
       HORIZON_NO_AUDIO: '1'
@@ -48,9 +47,6 @@ jobs:
         run: |
           if ([string]::IsNullOrWhiteSpace($env:HORIZON_ELY_CLIENT_ID)) {
             throw 'Set the repository Actions variable HORIZON_ELY_CLIENT_ID to the public Ely.by Desktop client ID.'
-          }
-          if ([string]::IsNullOrWhiteSpace($env:HORIZON_MSA_CLIENT_ID)) {
-            throw 'Set the repository Actions variable HORIZON_MSA_CLIENT_ID to the public Microsoft application client ID.'
           }
       - name: Version and isolated test homes
         id: version
@@ -151,7 +147,6 @@ jobs:
         shell: bash
     env:
       HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
-      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
       HORIZON_TELEMETRY_URL: 'off'
       HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
       HORIZON_NO_AUDIO: '1'
@@ -162,7 +157,6 @@ jobs:
       - name: Require public account application IDs
         run: |
           test -n "${HORIZON_ELY_CLIENT_ID:-}" || { echo "::error::Set the repository Actions variable HORIZON_ELY_CLIENT_ID to the public Ely.by Desktop client ID."; exit 1; }
-          test -n "${HORIZON_MSA_CLIENT_ID:-}" || { echo "::error::Set the repository Actions variable HORIZON_MSA_CLIENT_ID to the public Microsoft application client ID."; exit 1; }
       - name: Version and isolated test homes
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -264,7 +258,6 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       MACOSX_DEPLOYMENT_TARGET: '12.0'
       HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
-      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
       HORIZON_TELEMETRY_URL: 'off'
       HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
       HORIZON_NO_AUDIO: '1'
@@ -275,7 +268,6 @@ jobs:
       - name: Require public account application IDs
         run: |
           test -n "${HORIZON_ELY_CLIENT_ID:-}" || { echo "::error::Set the repository Actions variable HORIZON_ELY_CLIENT_ID to the public Ely.by Desktop client ID."; exit 1; }
-          test -n "${HORIZON_MSA_CLIENT_ID:-}" || { echo "::error::Set the repository Actions variable HORIZON_MSA_CLIENT_ID to the public Microsoft application client ID."; exit 1; }
       - name: Version and isolated test homes
         env:
           INPUT_VERSION: ${{ inputs.version }}
