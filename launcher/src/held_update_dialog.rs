@@ -209,8 +209,7 @@ impl Launcher {
             || self.pending_consent.is_some()
             || self.pending_build_import.is_some()
             || self.welcoming()
-            || self.asking_consent()
-            || self.asking_owner();
+            || self.asking_consent();
         if !(opened || asks || busy) || elsewhere {
             return None;
         }

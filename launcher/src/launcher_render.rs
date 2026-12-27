@@ -403,9 +403,6 @@ impl Render for Launcher {
         } else if self.asking_consent() {
             root = root.child(self.consent_screen(cx));
         }
-        if self.asking_owner() {
-            root = root.child(self.owner_screen(cx));
-        }
         root = root.children(self.held_dialog(window, cx));
         root = root.children(self.build_import_consent(window, cx));
         root = root.children(self.toast_float());

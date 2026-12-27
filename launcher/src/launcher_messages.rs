@@ -203,14 +203,7 @@ impl Launcher {
                             }
                         }
                         Err(e) => {
-                            if e == account::NoOwner::default().to_string() {
-                                self.owner = Some(false);
-                                self.owner_screen_open = true;
-                                self.client_error = Some(account::NoOwner::default().in_window());
-                            } else {
-                                self.client_error = Some(e);
-                            }
-                            self.client_error = account::with_unsaved(self.client_error.take());
+                            self.client_error = account::with_unsaved(Some(e));
                         }
                     }
                 }
