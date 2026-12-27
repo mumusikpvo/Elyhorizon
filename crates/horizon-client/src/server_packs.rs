@@ -6,7 +6,7 @@
 //! resources with [`ServerPacks::active`] when it asks for a reload.
 pub mod download;
 
-use std::path::PathBuf;
+use std::{collections::VecDeque, path::PathBuf};
 
 /// `ServerboundResourcePackPacket.Action`, by its protocol number.
 pub mod action {
@@ -76,6 +76,8 @@ pub struct Tick {
     /// Reload the resources with these packs on top, bottom first
     /// (`PackReloadConfig.scheduleReload`), then call [`ServerPacks::reloaded`].
     pub reload: Option<Vec<(u128, PathBuf)>>,
+    /// Give up the reload in progress: what was loaded before it stays loaded.
+    pub keep: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,9 +114,14 @@ impl Removal {
     }
 }
 
+/// The identity of one pack instance, independent of its wire UUID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Generation(u64);
+
 /// `ServerPackManager.ServerPackData`.
 #[derive(Debug)]
 struct Pack {
+    generation: Generation,
     id: u128,
     url: String,
     sha1: Option<String>,
@@ -131,14 +138,17 @@ impl Pack {
     fn removed(&self) -> bool {
         self.removal.is_some()
     }
+    fn wanted(&self) -> bool {
+        self.accepted && self.download == Download::Done && !self.removed()
+    }
 }
 
 /// The reload in progress: the packs it loads and unloads (the callbacks
 /// `triggerReloadIfNeeded` gives `scheduleReload`).
 #[derive(Debug)]
 struct Reload {
-    load: Vec<u128>,
-    unload: Vec<u128>,
+    load: Vec<Generation>,
+    unload: Vec<Generation>,
     /// It reloads what was active before a failed one (`isRecovery`).
     recovery: bool,
 }
@@ -147,6 +157,10 @@ struct Reload {
 #[derive(Debug)]
 pub struct ServerPacks {
     packs: Vec<Pack>,
+    next_generation: u64,
+    /// The native download queue completes batches in request order. Retain each batch's
+    /// pack identities even after replacement/disconnect removes those packs from `packs`.
+    downloads: VecDeque<Vec<(u128, Generation)>>,
     prompt: Prompt,
     reload: Option<Reload>,
     /// `registerForUpdate`: something changed, [`Self::tick`] again.
@@ -160,6 +174,8 @@ impl Default for ServerPacks {
     fn default() -> Self {
         Self {
             packs: Vec::new(),
+            next_generation: 0,
+            downloads: VecDeque::new(),
             prompt: Prompt::Pending,
             reload: None,
             update: false,
@@ -169,6 +185,14 @@ impl Default for ServerPacks {
     }
 }
 impl ServerPacks {
+    fn generation(&mut self) -> Generation {
+        let generation = Generation(self.next_generation);
+        self.next_generation = self
+            .next_generation
+            .checked_add(1)
+            .expect("resource pack generation overflow");
+        generation
+    }
     fn report(&mut self, id: u128, status: i32) {
         log::debug!("Horizon: server pack {id:032x} changed status to {status}");
         if self.reporting {
@@ -216,7 +240,9 @@ impl ServerPacks {
         for pack in self.packs.iter_mut().filter(|p| p.id == id) {
             pack.remove(Removal::ServerReplaced);
         }
+        let generation = self.generation();
         self.packs.push(Pack {
+            generation,
             id,
             url: url.to_owned(),
             sha1,
@@ -241,7 +267,9 @@ impl ServerPacks {
         for pack in self.packs.iter_mut().filter(|p| p.id == id) {
             pack.remove(Removal::ServerReplaced);
         }
+        let generation = self.generation();
         self.packs.push(Pack {
+            generation,
             id,
             // Never downloaded: the file is already on disk.
             url: String::new(),
@@ -256,6 +284,10 @@ impl ServerPacks {
             self.accept(self.packs.len() - 1);
         }
         self.update = true;
+    }
+    /// What the player answered for this server's packs (splitscreen: the others follow P1).
+    pub fn prompt(&self) -> Prompt {
+        self.prompt
     }
     fn accept(&mut self, i: usize) {
         self.packs[i].accepted = true;
@@ -300,10 +332,12 @@ impl ServerPacks {
         self.update = false;
         let mut out = Tick::default();
         let mut downloading = false;
+        let mut requested = Vec::new();
         for pack in self.packs.iter_mut().filter(|p| !p.removed() && p.accepted) {
             downloading |= pack.download != Download::Done;
             if pack.download == Download::Requested {
                 pack.download = Download::Pending;
+                requested.push((pack.id, pack.generation));
                 out.download.push(Request {
                     id: pack.id,
                     url: pack.url.clone(),
@@ -311,7 +345,11 @@ impl ServerPacks {
                 });
             }
         }
+        if !requested.is_empty() {
+            self.downloads.push_back(requested);
+        }
         if !downloading {
+            out.keep = self.keep_loaded();
             out.reload = self.reload_if_needed();
         }
         let mut gone = Vec::new();
@@ -327,6 +365,46 @@ impl ServerPacks {
         }
         out
     }
+    /// Horizon only: a server that sends its packs again at each move (#29072) wants the very
+    /// files that are loaded. Vanilla loads them once more; here they count as loaded at once,
+    /// and a reload in progress that was to take them away is given up ([`Tick::keep`]).
+    fn keep_loaded(&mut self) -> bool {
+        let unload = match &self.reload {
+            Some(reload) if reload.recovery => return false,
+            Some(reload) => &reload.unload[..],
+            None => &[],
+        };
+        let is_loaded =
+            |p: &&Pack| p.activation == Activation::Active || unload.contains(&p.generation);
+        let loaded = self.packs.iter().filter(is_loaded);
+        let wanted = self.packs.iter().filter(|p| p.wanted());
+        // A download is named after its content; a world's own pack may have been edited.
+        if !wanted.clone().all(|p| is_loaded(&p) || !p.url.is_empty())
+            || !wanted
+                .map(|p| (p.id, &p.path))
+                .eq(loaded.map(|p| (p.id, &p.path)))
+        {
+            return false;
+        }
+        let mut changed = self.reload.is_some();
+        let mut kept = Vec::new();
+        for pack in &mut self.packs {
+            if pack.wanted() {
+                changed |= pack.activation != Activation::Active;
+                pack.activation = Activation::Active;
+                kept.push(pack.id);
+            } else {
+                pack.activation = Activation::Inactive;
+            }
+        }
+        if changed {
+            // As after a reload: every pack of the stack, not only the one sent again.
+            for id in kept {
+                self.report(id, action::SUCCESSFULLY_LOADED);
+            }
+        }
+        self.reload.take().is_some()
+    }
     fn reload_if_needed(&mut self) -> Option<Vec<(u128, PathBuf)>> {
         if self.reload.is_some()
             || self
@@ -339,15 +417,15 @@ impl ServerPacks {
         let mut changed = false;
         let (mut load, mut unload) = (Vec::new(), Vec::new());
         for pack in &self.packs {
-            let wanted = pack.accepted && pack.download == Download::Done && !pack.removed();
+            let wanted = pack.wanted();
             match pack.activation {
                 Activation::Inactive if wanted => {
-                    load.push(pack.id);
+                    load.push(pack.generation);
                     changed = true;
                 }
-                Activation::Active if wanted => load.push(pack.id),
+                Activation::Active if wanted => load.push(pack.generation),
                 Activation::Active => {
-                    unload.push(pack.id);
+                    unload.push(pack.generation);
                     changed = true;
                 }
                 _ => {}
@@ -357,8 +435,8 @@ impl ServerPacks {
             return None;
         }
         for pack in &mut self.packs {
-            let loading = load.contains(&pack.id) && pack.activation != Activation::Active;
-            if loading || unload.contains(&pack.id) {
+            let loading = load.contains(&pack.generation) && pack.activation != Activation::Active;
+            if loading || unload.contains(&pack.generation) {
                 pack.activation = Activation::Pending;
             }
         }
@@ -371,20 +449,22 @@ impl ServerPacks {
         Some(paths)
     }
     /// The packs to load (`PackReloadConfig.Callbacks.packsToLoad`), bottom first.
-    fn paths(&self, ids: &[u128]) -> Vec<(u128, PathBuf)> {
-        ids.iter()
-            .filter_map(|id| {
-                let pack = self
-                    .packs
-                    .iter()
-                    .find(|p| p.id == *id && p.path.is_some())?;
-                Some((*id, pack.path.clone()?))
+    fn paths(&self, generations: &[Generation]) -> Vec<(u128, PathBuf)> {
+        generations
+            .iter()
+            .filter_map(|generation| {
+                let pack = self.packs.iter().find(|p| p.generation == *generation)?;
+                Some((pack.id, pack.path.clone()?))
             })
             .collect()
     }
 
-    /// `ServerPackManager.onDownload`.
+    /// `ServerPackManager.onDownload`. Results follow the request batches' order, as the native
+    /// [`download::Queue`] guarantees, so a result can be paired with its original pack instances.
     pub fn downloaded(&mut self, batch: Batch) {
+        let Some(requested) = self.downloads.pop_front() else {
+            return;
+        };
         if !batch.failed.is_empty() {
             for pack in self
                 .packs
@@ -400,10 +480,14 @@ impl ServerPacks {
         }
         let mut done = Vec::new();
         for (id, path) in batch.downloaded {
+            let Some((_, generation)) = requested.iter().find(|(requested, _)| *requested == id)
+            else {
+                continue;
+            };
             if let Some(pack) = self
                 .packs
                 .iter_mut()
-                .find(|p| p.id == id && p.download == Download::Pending)
+                .find(|p| p.generation == *generation && p.download == Download::Pending)
             {
                 pack.download = Download::Done;
                 pack.path = Some(path);
@@ -428,12 +512,12 @@ impl ServerPacks {
         if ok {
             let mut applied = Vec::new();
             for pack in &mut self.packs {
-                if reload.load.contains(&pack.id) {
+                if reload.load.contains(&pack.generation) {
                     pack.activation = Activation::Active;
                     if pack.removal.is_none() {
                         applied.push(pack.id);
                     }
-                } else if reload.unload.contains(&pack.id) {
+                } else if reload.unload.contains(&pack.generation) {
                     pack.activation = Activation::Inactive;
                 }
             }
@@ -459,7 +543,7 @@ impl ServerPacks {
                     pack.activation = Activation::Inactive;
                     pack.remove(Removal::ActivationFailed);
                 }
-                Activation::Active => reload.load.push(pack.id),
+                Activation::Active => reload.load.push(pack.generation),
             }
         }
         reload.recovery = true;
@@ -629,6 +713,286 @@ mod tests {
             &mut |_| true,
         );
         assert_eq!(urls, ["http://a/new.zip"]);
+    }
+
+    fn local_active(sp: &mut ServerPacks, id: u128, path: &str) {
+        sp.push_local(id, PathBuf::from(path));
+        settle(sp, &mut |_| unreachable!(), &mut |_| true);
+        sp.take_replies();
+    }
+
+    #[test]
+    fn replacing_an_active_uuid_loads_the_new_path_and_pop_unloads_it() {
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        local_active(&mut sp, 1, "/p/old");
+        sp.push_local(1, PathBuf::from("/p/new"));
+        assert_eq!(sp.tick().reload, Some(vec![(1, PathBuf::from("/p/new"))]));
+        assert_eq!(sp.reloaded(true), None);
+        assert_eq!(sp.tick().reload, None);
+        assert_eq!(sp.packs.len(), 1);
+        assert_eq!(sp.packs[0].path, Some(PathBuf::from("/p/new")));
+        assert_eq!(sp.packs[0].activation, Activation::Active);
+        assert_eq!(sp.take_replies(), [(1, ACCEPTED), (1, SUCCESSFULLY_LOADED)]);
+        sp.pop(1);
+        assert_eq!(sp.tick().reload, Some(vec![]));
+        sp.reloaded(true);
+        sp.tick();
+        assert!(sp.packs.is_empty());
+        assert!(sp.take_replies().is_empty());
+    }
+
+    #[test]
+    fn a_pending_reload_cannot_activate_a_later_generation_with_the_same_uuid() {
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        local_active(&mut sp, 1, "/p/first");
+        sp.push_local(1, PathBuf::from("/p/second"));
+        assert_eq!(
+            sp.tick().reload,
+            Some(vec![(1, PathBuf::from("/p/second"))])
+        );
+        sp.push_local(1, PathBuf::from("/p/third"));
+        assert_eq!(sp.tick().reload, None);
+        assert_eq!(sp.reloaded(true), None);
+        let newest = sp.packs.iter().find(|p| !p.removed()).unwrap();
+        assert_eq!(newest.path, Some(PathBuf::from("/p/third")));
+        assert_eq!(newest.activation, Activation::Inactive);
+        assert_eq!(sp.take_replies(), [(1, ACCEPTED), (1, ACCEPTED)]);
+        assert_eq!(sp.tick().reload, Some(vec![(1, PathBuf::from("/p/third"))]));
+        sp.reloaded(true);
+        sp.tick();
+        assert_eq!(sp.take_replies(), [(1, SUCCESSFULLY_LOADED)]);
+        assert_eq!(sp.packs.len(), 1);
+        assert_eq!(sp.packs[0].path, Some(PathBuf::from("/p/third")));
+    }
+
+    #[test]
+    fn a_replaced_download_result_only_completes_its_requested_generation() {
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        sp.push(1, "https://example.com/old.zip", None);
+        assert_eq!(sp.tick().download[0].url, "https://example.com/old.zip");
+        sp.push(1, "https://example.com/new.zip", None);
+        assert_eq!(sp.tick().download[0].url, "https://example.com/new.zip");
+        assert_eq!(sp.packs.len(), 1); // The removed old download has already been forgotten.
+        sp.downloaded(Batch {
+            downloaded: vec![(1, PathBuf::from("/p/old"))],
+            failed: vec![],
+        });
+        assert_eq!(sp.packs[0].path, None);
+        assert_eq!(sp.packs[0].download, Download::Pending);
+        assert_eq!(sp.take_replies(), [(1, ACCEPTED), (1, ACCEPTED)]);
+        assert_eq!(sp.tick().reload, None);
+        sp.downloaded(Batch {
+            downloaded: vec![(1, PathBuf::from("/p/new"))],
+            failed: vec![],
+        });
+        assert_eq!(sp.tick().reload, Some(vec![(1, PathBuf::from("/p/new"))]));
+        sp.reloaded(true);
+        sp.tick();
+        assert_eq!(
+            sp.take_replies(),
+            [(1, DOWNLOADED), (1, SUCCESSFULLY_LOADED)]
+        );
+        assert!(sp.downloads.is_empty());
+    }
+
+    #[test]
+    fn disconnect_keeps_download_batch_identity_until_the_old_result_arrives() {
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        sp.push(0, "https://example.com/first-server.zip", None);
+        assert_eq!(sp.tick().download.len(), 1);
+        sp.disconnect();
+        sp.tick();
+        assert!(sp.packs.is_empty());
+        sp.connect(Prompt::Allowed);
+        sp.push(0, "https://example.com/second-server.zip", None);
+        assert_eq!(sp.tick().download.len(), 1);
+        sp.downloaded(Batch {
+            downloaded: vec![(0, PathBuf::from("/p/first-server"))],
+            failed: vec![],
+        });
+        assert_eq!(sp.tick().reload, None);
+        assert_eq!(sp.packs[0].path, None);
+        assert_eq!(sp.take_replies(), [(0, ACCEPTED)]);
+        sp.downloaded(Batch {
+            downloaded: vec![(0, PathBuf::from("/p/second-server"))],
+            failed: vec![],
+        });
+        assert_eq!(
+            sp.tick().reload,
+            Some(vec![(0, PathBuf::from("/p/second-server"))])
+        );
+        sp.reloaded(true);
+        sp.tick();
+        assert_eq!(
+            sp.take_replies(),
+            [(0, DOWNLOADED), (0, SUCCESSFULLY_LOADED)]
+        );
+        sp.disconnect();
+        settle(&mut sp, &mut |_| unreachable!(), &mut |paths| {
+            assert!(paths.is_empty());
+            true
+        });
+        assert!(sp.packs.is_empty());
+        assert!(sp.downloads.is_empty());
+        assert!(sp.take_replies().is_empty());
+    }
+
+    #[test]
+    fn a_failed_replacement_recovers_only_the_other_previously_active_pack() {
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        local_active(&mut sp, 1, "/p/old");
+        local_active(&mut sp, 2, "/p/kept");
+        sp.push_local(1, PathBuf::from("/p/broken"));
+        assert_eq!(
+            sp.tick().reload,
+            Some(vec![
+                (2, PathBuf::from("/p/kept")),
+                (1, PathBuf::from("/p/broken"))
+            ])
+        );
+        assert_eq!(
+            sp.reloaded(false),
+            Some(vec![(2, PathBuf::from("/p/kept"))])
+        );
+        assert_eq!(sp.reloaded(true), None);
+        sp.tick();
+        assert_eq!(
+            sp.take_replies(),
+            [(1, ACCEPTED), (2, SUCCESSFULLY_LOADED), (1, FAILED_RELOAD)]
+        );
+        assert_eq!(sp.packs.len(), 1);
+        assert_eq!(sp.packs[0].id, 2);
+        assert_eq!(sp.packs[0].activation, Activation::Active);
+        assert_eq!(sp.packs[0].path, Some(PathBuf::from("/p/kept")));
+    }
+
+    #[test]
+    fn a_failed_old_batch_keeps_vanillas_failure_rule_for_current_inactive_packs() {
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        sp.push(1, "https://example.com/old.zip", None);
+        sp.tick();
+        sp.push(1, "https://example.com/new.zip", None);
+        sp.push_local(2, PathBuf::from("/p/not-active"));
+        sp.tick();
+        sp.take_replies();
+        sp.downloaded(Batch {
+            downloaded: vec![],
+            failed: vec![1],
+        });
+        assert_eq!(sp.tick().reload, None);
+        assert_eq!(sp.take_replies(), [(1, FAILED_DOWNLOAD), (2, DISCARDED)]);
+        assert!(sp.packs.is_empty());
+        // The second queued result still has its own identity, even after failure cleanup.
+        sp.downloaded(ok(1));
+        sp.tick();
+        assert!(sp.packs.is_empty());
+        assert!(sp.downloads.is_empty());
+        assert!(sp.take_replies().is_empty());
+    }
+
+    #[test]
+    fn an_old_failed_batch_after_reconnect_keeps_vanillas_uuid_failure_result() {
+        // The actual 26.3 manager keeps its callbacks through cleanup/popAll and a new
+        // server's configureForServerControl. Its global failure rule includes new packs.
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        sp.push(0, "https://example.com/old-server.zip", None);
+        sp.tick();
+        sp.disconnect();
+        sp.tick();
+        sp.connect(Prompt::Allowed);
+        sp.push(0, "https://example.com/new-server.zip", None);
+        sp.tick();
+        sp.take_replies();
+        sp.downloaded(Batch {
+            downloaded: vec![],
+            failed: vec![0],
+        });
+        assert_eq!(sp.tick().reload, None);
+        assert_eq!(sp.take_replies(), [(0, FAILED_DOWNLOAD)]);
+        assert!(sp.packs.is_empty());
+        sp.downloaded(Batch {
+            downloaded: vec![(0, PathBuf::from("/p/new-server"))],
+            failed: vec![],
+        });
+        assert_eq!(sp.tick().reload, None);
+        assert!(sp.take_replies().is_empty());
+        assert!(sp.packs.is_empty());
+        assert!(sp.downloads.is_empty());
+    }
+
+    #[test]
+    fn replacing_an_active_pack_settles_after_one_reload() {
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        sp.push(1, "http://a/old.zip", None);
+        settle(&mut sp, &mut |r| ok(r[0].id), &mut |_| true);
+        // The server pushes another file under the same id while the first is active.
+        sp.push(1, "http://a/new.zip", None);
+        let mut reloads = Vec::new();
+        let mut new = |_: &[Request]| Batch {
+            downloaded: vec![(1, PathBuf::from("/p/new"))],
+            failed: vec![],
+        };
+        settle(&mut sp, &mut new, &mut |p| {
+            reloads.push(p.to_vec());
+            true
+        });
+        assert_eq!(reloads, [[(1, PathBuf::from("/p/new"))]]);
+    }
+
+    #[test]
+    fn a_pack_sent_again_stays_loaded_and_ends_its_own_removal() {
+        let mut sp = ServerPacks::default();
+        sp.connect(Prompt::Allowed);
+        for id in [1, 2] {
+            sp.push(id, "http://a/p.zip", None);
+            settle(&mut sp, &mut |r| ok(r[0].id), &mut |_| true);
+        }
+        sp.take_replies();
+        // The next server sends a file that is loaded.
+        sp.push(2, "http://b/p.zip", None);
+        settle(&mut sp, &mut |r| ok(r[0].id), &mut |_| {
+            panic!("loaded again")
+        });
+        let loaded = [
+            (2, ACCEPTED),
+            (2, DOWNLOADED),
+            (1, SUCCESSFULLY_LOADED),
+            (2, SUCCESSFULLY_LOADED),
+        ];
+        assert_eq!(sp.take_replies(), loaded);
+        // Another one removes it first, and sends it before that reload is done.
+        let under = Some(vec![(1, PathBuf::from("/p/1"))]);
+        sp.pop(2);
+        assert_eq!(sp.tick().reload, under);
+        sp.push(2, "http://c/p.zip", None);
+        assert!(!sp.tick().keep);
+        sp.downloaded(ok(2));
+        let tick = sp.tick();
+        assert!(tick.keep);
+        assert_eq!(tick.reload, None);
+        assert_eq!(sp.take_replies(), loaded);
+        assert_eq!(sp.packs.len(), 2);
+        // It is loaded: removing it is a reload again.
+        sp.pop(2);
+        assert_eq!(sp.tick().reload, under);
+    }
+
+    #[test]
+    fn a_world_s_own_pack_is_read_again_as_it_may_have_been_edited() {
+        let mut sp = ServerPacks::default();
+        sp.local_world();
+        local_active(&mut sp, 1, "/w/resources.zip");
+        sp.push_local(1, PathBuf::from("/w/resources.zip"));
+        let world = vec![(1, PathBuf::from("/w/resources.zip"))];
+        assert_eq!(sp.tick().reload, Some(world));
     }
 
     #[test]

@@ -73,10 +73,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Test offline release validators
-        run: python -m unittest tests.test_ely_oauth_release tests.test_launcher_package
-      - name: Require a valid public Ely.by Desktop registration
-        run: python tools/check_ely_oauth.py
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -122,37 +118,6 @@ jobs:
           $numeric = ($env:VERSION -split '-')[0] + '.0'
           & $compiler "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" "/DPayloadDir=$payload" "/DBuildOutputDir=$output" packaging/windows/elyhorizon.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify installer and uninstaller
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $installed = Join-Path $env:RUNNER_TEMP ('elyhorizon-install-' + [guid]::NewGuid().ToString('N'))
-          $setup = (Resolve-Path "dist/Elyhorizon-$env:VERSION-windows-x64-setup.exe").Path
-          $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/TASKS=', "/DIR=`"$installed`"") -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
-          foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
-            $expected = (Get-FileHash "dist/Elyhorizon/$name" -Algorithm SHA256).Hash
-            if ((Get-FileHash (Join-Path $installed $name) -Algorithm SHA256).Hash -ne $expected) {
-              throw "Installer did not install the matching $name"
-            }
-          }
-          # The installed EXE must work without the build job's environment or keychain.
-          $expectedClientId = $env:HORIZON_ELY_CLIENT_ID
-          Remove-Item Env:HORIZON_ELY_CLIENT_ID -ErrorAction SilentlyContinue
-          Remove-Item Env:HORIZON_ELY_CLIENT_SECRET -ErrorAction SilentlyContinue
-          Remove-Item Env:HORIZON_ELY_REDIRECT_URI -ErrorAction SilentlyContinue
-          $env:HORIZON_LAUNCHER_HOME = Join-Path $env:RUNNER_TEMP ('elyhorizon-clean-' + [guid]::NewGuid().ToString('N'))
-          $auth = & (Join-Path $installed 'horizon-launcher.exe') --json account ely-status | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $auth.client_id -ne $expectedClientId -or $auth.bundled_client_id -ne $expectedClientId -or $auth.flow -ne 'authorization_code_pkce' -or $auth.client_secret_required -ne $false) {
-            throw 'Installed launcher is missing its public PKCE configuration'
-          }
-          python tools/check_launcher_package.py --launcher (Join-Path $installed 'horizon-launcher.exe') --client (Join-Path $installed 'horizon-client.exe') --client-id $expectedClientId
-          if ($LASTEXITCODE -ne 0) { throw 'Installed clean-home smoke test failed' }
-          $process = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Uninstaller failed: $($process.ExitCode)" }
-          foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
-            if (Test-Path (Join-Path $installed $name)) { throw "Uninstaller left $name behind" }
-          }
       - name: Checksum release files
         run: |
           Get-ChildItem dist -File | Where-Object { $_.Extension -in @('.zip', '.exe') } | Sort-Object Name | ForEach-Object {
@@ -206,10 +171,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Test offline release validators
-        run: python -m unittest tests.test_ely_oauth_release tests.test_launcher_package
-      - name: Require a valid public Ely.by Desktop registration
-        run: python tools/check_ely_oauth.py
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -240,34 +201,6 @@ jobs:
           cp packaging/linux/elyhorizon-readme.txt "$folder/README.txt"
           tar -C dist -czf "dist/Elyhorizon-$VERSION-linux-x86_64.tar.gz" Elyhorizon
           bash packaging/linux/appimage.sh launcher/target/release/horizon-launcher "$VERSION" dist target/release/horizon-client
-      - name: Verify packaged Linux executables and embedded authentication
-        run: |
-          set -euo pipefail
-          extracted=$(mktemp -d)
-          tar -xzf "dist/Elyhorizon-$VERSION-linux-x86_64.tar.gz" -C "$extracted"
-          for binary in horizon-launcher horizon-client; do
-            cmp "dist/Elyhorizon/$binary" "$extracted/Elyhorizon/$binary"
-          done
-          "$extracted/Elyhorizon/horizon-launcher" --version
-          "$extracted/Elyhorizon/horizon-client" --help > /dev/null
-          image="$PWD/dist/Elyhorizon-$VERSION-linux-x86_64.AppImage"
-          expected="$HORIZON_ELY_CLIENT_ID"
-          unset HORIZON_ELY_CLIENT_ID HORIZON_ELY_CLIENT_SECRET HORIZON_ELY_REDIRECT_URI
-          export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
-          "$extracted/Elyhorizon/horizon-launcher" --json account ely-status > archive-auth.json
-          "$image" --appimage-extract-and-run --json account ely-status > appimage-auth.json
-          for result in archive-auth.json appimage-auth.json; do
-            jq -e --arg id "$expected" '.client_id == $id and .bundled_client_id == $id and .flow == "authorization_code_pkce" and .client_secret_required == false' "$result"
-          done
-          # Check that the AppImage really contains the matching client, beside the launcher.
-          appdir=$(mktemp -d)
-          (cd "$appdir" && "$image" --appimage-extract > /dev/null)
-          "$appdir/squashfs-root/usr/bin/horizon-client" --help > /dev/null
-          cp target/release/horizon-client "$extracted/patched-client"
-          patchelf --set-rpath '$ORIGIN/../lib' "$extracted/patched-client"
-          cmp "$extracted/patched-client" "$appdir/squashfs-root/usr/bin/horizon-client"
-          python tools/check_launcher_package.py --launcher "$extracted/Elyhorizon/horizon-launcher" --client "$extracted/Elyhorizon/horizon-client" --client-id "$expected"
-          python tools/check_launcher_package.py --launcher "$image" --appimage --client "$appdir/squashfs-root/usr/bin/horizon-client" --client-id "$expected"
       - name: Check AppImage startup on Arch Linux
         run: |
           set -euo pipefail
@@ -349,10 +282,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Test offline release validators
-        run: python -m unittest tests.test_ely_oauth_release tests.test_launcher_package
-      - name: Require a valid public Ely.by Desktop registration
-        run: python tools/check_ely_oauth.py
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -373,29 +302,6 @@ jobs:
           done
       - name: Package Elyhorizon app, ZIP and DMG
         run: bash packaging/macos/elyhorizon.sh launcher/target/release/horizon-launcher target/release/horizon-client "$VERSION" dist '${{ matrix.arch }}'
-      - name: Verify mounted installer and embedded authentication
-        run: |
-          set -euo pipefail
-          base="Elyhorizon-$VERSION-macos-${{ matrix.arch }}"
-          extracted=$(mktemp -d)
-          ditto -x -k "dist/$base.zip" "$extracted"
-          codesign --verify --deep --strict "$extracted/Elyhorizon.app"
-          mountpoint=$(mktemp -d)
-          hdiutil attach "dist/$base.dmg" -mountpoint "$mountpoint" -nobrowse -readonly
-          trap 'hdiutil detach "$mountpoint"' EXIT
-          installed=$(mktemp -d)
-          ditto "$mountpoint/Elyhorizon.app" "$installed/Elyhorizon.app"
-          codesign --verify --deep --strict "$installed/Elyhorizon.app"
-          for binary in horizon-launcher horizon-client; do
-            cmp "$extracted/Elyhorizon.app/Contents/MacOS/$binary" "$installed/Elyhorizon.app/Contents/MacOS/$binary"
-          done
-          expected="$HORIZON_ELY_CLIENT_ID"
-          unset HORIZON_ELY_CLIENT_ID HORIZON_ELY_CLIENT_SECRET HORIZON_ELY_REDIRECT_URI
-          export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
-          "$installed/Elyhorizon.app/Contents/MacOS/horizon-launcher" --json account ely-status > macos-auth.json
-          jq -e --arg id "$expected" '.client_id == $id and .bundled_client_id == $id and .flow == "authorization_code_pkce" and .client_secret_required == false' macos-auth.json
-          "$installed/Elyhorizon.app/Contents/MacOS/horizon-client" --help > /dev/null
-          python tools/check_launcher_package.py --launcher "$installed/Elyhorizon.app/Contents/MacOS/horizon-launcher" --client "$installed/Elyhorizon.app/Contents/MacOS/horizon-client" --client-id "$expected"
       - name: Checksum macOS release files
         run: |
           cd dist

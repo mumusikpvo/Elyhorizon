@@ -13,6 +13,7 @@
 pub mod artifacts;
 mod check;
 pub mod exporters;
+pub mod facts;
 mod files;
 mod inventory;
 pub mod java;
@@ -24,7 +25,7 @@ mod survival;
 mod worker;
 
 pub use check::{check, missing_extras, STAMP};
-pub use files::clone_or_copy;
+pub use files::{clone_link_or_copy, clone_or_copy};
 pub use sounds::{add_assets, fonts, languages, packs, panorama, sounds, BUILT_IN_PACKS};
 
 use pyjson::Value;
@@ -42,7 +43,12 @@ pub type Log<'a> = &'a dyn Fn(&str);
 pub type Progress<'a> = &'a dyn Fn(f32);
 
 /// The stages of `steps`, each opened by `Run::stage`: what the fraction counts.
-const STAGES: u32 = 18;
+const STAGES: u32 = 19;
+
+/// The exporter bundle side, and the worker index that runs it (a Prism install has no server
+/// jar, so the client jar is the server side; the sides still compile and run separately).
+const SERVER_SIDE: usize = 0;
+const CLIENT_SIDE: usize = 1;
 
 /// The manifest's `schema`: the prepared files' layout, which the launcher compares.
 pub const SCHEMA: i64 = 7;
@@ -54,7 +60,12 @@ pub const SCHEMA: i64 = 7;
 /// the preparer and fails when the output is not the one output-versions.txt gives this number
 /// (`python3 tools/prepare_output.py check`). The launcher reads this line from the version
 /// folder's sources: keep it on one line, as it is.
-pub const OUTPUT_VERSION: u32 = 3;
+pub const OUTPUT_VERSION: u32 = 6;
+
+/// This preparer never writes into an existing file under `assets/` or `data/`: it puts a new one in
+/// its place. Only versions whose preparer says so share those files by hard link. The launcher
+/// reads this line as it does `OUTPUT_VERSION`: keep it as it is.
+pub const REPLACES_SHARED_FILES: bool = true;
 
 /// Digest of this crate's sources (build.rs): the launcher prepares a version in-process when
 /// that version ships these same sources, and runs the version's own binary otherwise.
@@ -79,9 +90,9 @@ pub fn sources_sha256(crate_dir: &Path) -> Option<String> {
         files.push((format!("src/{name}"), data));
     }
     let mut hash = sha2::Sha256::new();
-    for (name, data) in files {
+    for (name, mut data) in files {
         // Line endings as checked out: a Windows checkout's CRLF is the same source.
-        let data: Vec<u8> = data.into_iter().filter(|b| *b != b'\r').collect();
+        data.retain(|b| *b != b'\r');
         hash.update(format!("{name}\0{}\0", data.len()));
         hash.update(&data);
     }
@@ -161,10 +172,20 @@ fn mkdir(path: &Path) -> Result<(), String> {
 /// The lock file each preparation holds in the folders it writes (`LOCK`).
 pub const LOCK: &str = ".horizon-prepare.lock";
 
+pub(crate) struct PreparationLock(fs::File);
+
+impl Drop for PreparationLock {
+    fn drop(&mut self) {
+        // Closing one descriptor does not release a Unix lock while a forked child
+        // still holds another reference. End the preparation's lock explicitly.
+        let _ = self.0.unlock();
+    }
+}
+
 /// One preparation at a time per folder: two launchers or instances preparing into one `--output`,
 /// or sharing `root`'s `.local`, would interleave their writes. A second one waits, saying so;
-/// the lock goes with the returned file, so with the process too.
-pub(crate) fn hold_lock(dir: &Path, log: Log) -> Result<fs::File, String> {
+/// the returned guard releases it when preparation ends, even if a child inherited the file.
+pub(crate) fn hold_lock(dir: &Path, log: Log) -> Result<PreparationLock, String> {
     mkdir(dir)?;
     let path = dir.join(LOCK);
     let error = |e: std::io::Error| format!("{}: {e}", path.display());
@@ -185,7 +206,7 @@ pub(crate) fn hold_lock(dir: &Path, log: Log) -> Result<fs::File, String> {
         }
         Err(fs::TryLockError::Error(e)) => return Err(error(e)),
     }
-    Ok(file)
+    Ok(PreparationLock(file))
 }
 
 /// Whether two folders are one, through `..`, links and case; a missing folder is created first.
@@ -200,6 +221,19 @@ fn same_dir(a: &Path, b: &Path) -> Result<bool, String> {
 pub(crate) fn read_json(path: &Path) -> Result<Value, String> {
     let text = String::from_utf8(read(path)?).map_err(|e| format!("{}: {e}", path.display()))?;
     pyjson::loads(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The earlier manifest, or an empty document when it is absent or was left
+/// half-written (the manifest is written last and in place, so an interrupted
+/// prepare would otherwise block every later one at the read).
+fn previous_manifest(path: &Path) -> Value {
+    read_json(path).unwrap_or_else(|_| Value::Object(Vec::new()))
+}
+
+/// Whether an exporter's earlier output is still one: a killed JVM can leave
+/// an empty or half-written file, which an `exists` check alone would trust.
+fn reusable_export(path: &Path) -> bool {
+    path.exists() && read_json(path).is_ok()
 }
 
 /// Python's `Path.write_text`: text mode, so `\n` is the platform's line ending.
@@ -418,6 +452,8 @@ struct Run<'a> {
     server_classpath: String,
     /// The client jar and its libraries: the classpath of the client-side exporters.
     client_classpath: String,
+    /// No server jar was found: the client jar is the server side (Prism keeps none).
+    server_from_client: bool,
     /// The compiled exporter classes, or why they didn't compile: one attempt for all lanes.
     bundles: Mutex<Option<Result<PathBuf, String>>>,
     /// The exporter JVMs, which run at the same time: the server's, the client's, and on a
@@ -455,11 +491,6 @@ impl Run<'_> {
         drop(self.workers[worker].lock().unwrap().take());
     }
 
-    /// The worker of a classpath's side: 0 for the server's, 1 for the client's.
-    fn side(&self, classpath: &str) -> usize {
-        usize::from(classpath == self.client_classpath)
-    }
-
     fn oracle(&self, name: &str) -> PathBuf {
         self.root.join(PARITY).join(name)
     }
@@ -494,9 +525,9 @@ impl Run<'_> {
 
     /// `java -Xmx<heap> -cp <classes>:<classpath> dev.horizonlab.parity.<main> <args>`, or the
     /// same task on exporter JVM `worker`.
-    #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
+        side: usize,
         worker: usize,
         heap: &str,
         classpath: &str,
@@ -505,10 +536,11 @@ impl Run<'_> {
         log: &fs::File,
         log_path: &Path,
     ) -> Result<(), String> {
-        let side = self.side(classpath);
-        let classes = self
-            .bundle()?
-            .join(if side == 1 { "client" } else { "server" });
+        let classes = self.bundle()?.join(if side == CLIENT_SIDE {
+            "client"
+        } else {
+            "server"
+        });
         if !matches!(
             main,
             "VanillaCommandParseOracle" | "VanillaCreativeTabsExporter"
@@ -536,9 +568,9 @@ impl Run<'_> {
 
     /// Runs each exporter from the verified shared bundle, with output in
     /// the log at `log`: the shape of every exporter step.
-    #[allow(clippy::too_many_arguments)]
     fn export(
         &self,
+        side: usize,
         what: &str,
         classpath: &str,
         classes: &Path,
@@ -547,14 +579,13 @@ impl Run<'_> {
         args: &[String],
         log: &Path,
     ) -> Result<(), String> {
-        let worker = self.side(classpath);
-        self.export_on(worker, what, classpath, classes, mains, heap, args, log)
+        self.export_on(side, side, what, classpath, classes, mains, heap, args, log)
     }
 
     /// `export`, on exporter JVM `worker`.
-    #[allow(clippy::too_many_arguments)]
     fn export_on(
         &self,
+        side: usize,
         worker: usize,
         what: &str,
         classpath: &str,
@@ -572,8 +603,8 @@ impl Run<'_> {
         mkdir(classes)?;
         let file = self.log_file(log)?;
         for main in mains {
-            self.run(worker, heap, classpath, main, args, &file, log)
-                .map_err(fail)?;
+            self.run(side, worker, heap, classpath, main, args, &file, log)
+                .map_err(|e| java::export_failure(fail(e), &self.jdk.java, log))?;
         }
         (self.log)(&format!("Exported {what}{}", took(started)));
         Ok(())
@@ -668,11 +699,7 @@ fn prepare_impl(
             Value::Str(digest(&oracle, "sha256")?),
         ),
     ]);
-    let previous = if manifest_path.exists() {
-        read_json(&manifest_path)?
-    } else {
-        Value::Object(Vec::new())
-    };
+    let previous = previous_manifest(&manifest_path);
     log(&format!("Checked the game files{}", took(started)));
     // The steps run on lanes of their own; their progress lines and stages come back here,
     // to `log` and `progress`.
@@ -697,6 +724,7 @@ fn prepare_impl(
                 client: found.jars["client"].clone(),
                 server_classpath: classpath_join(&found.jars["server"], &found.libraries),
                 client_classpath: classpath_join(&found.jars["client"], &client_libraries),
+                server_from_client: found.server_from_client,
                 bundles: Mutex::new(None),
                 workers: [Mutex::new(None), Mutex::new(None), Mutex::new(None)],
                 previous,
@@ -833,13 +861,19 @@ fn steps(
         let sources: Vec<PathBuf> = oracles.iter().map(|o| run.oracle(o)).collect();
         let sources: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
         let hashes = source_hashes(repo, &sources)?;
-        if !(run.previous(key) == Some(&hashes) && target.exists() && run.same(jar)) {
+        if !(run.previous(key) == Some(&hashes) && reusable_export(&target) && run.same(jar)) {
             let main = oracles[0].strip_suffix(".java").unwrap();
             let mut args = vec![arg(&target)];
             args.extend_from_slice(extra);
+            let side = if jar == "client_sha256" {
+                CLIENT_SIDE
+            } else {
+                SERVER_SIDE
+            };
             run.export(
+                side,
                 what,
-                if jar == "client_sha256" {
+                if side == CLIENT_SIDE {
                     client_cp
                 } else {
                     server_cp
@@ -871,6 +905,7 @@ fn steps(
             && run.previous("facts_sha256") == Some(&run.file_hash("facts.json")?))
         {
             run.export(
+                SERVER_SIDE,
                 "block states",
                 server_cp,
                 &root.join("classes"),
@@ -891,6 +926,7 @@ fn steps(
             mkdir(&export)?;
             write_json(&export.join("tags.json"), tags)?;
             run.export(
+                SERVER_SIDE,
                 "movement and attributes",
                 server_cp,
                 &export.join("classes"),
@@ -930,6 +966,7 @@ fn steps(
                 write_json(&export.join(file), &resources)?;
             }
             run.export(
+                SERVER_SIDE,
                 "damage and health",
                 server_cp,
                 &export.join("classes"),
@@ -958,6 +995,7 @@ fn steps(
             let export = run.local.join("horizon-client-collision");
             mkdir(&export)?;
             run.export(
+                SERVER_SIDE,
                 "collision shapes",
                 server_cp,
                 &export.join("classes"),
@@ -979,6 +1017,7 @@ fn steps(
             mkdir(&export)?;
             write_json(&export.join("tags.json"), tags)?;
             run.export(
+                SERVER_SIDE,
                 "face visibility",
                 server_cp,
                 &export.join("classes"),
@@ -1033,6 +1072,20 @@ fn steps(
             &[],
             "behaviour-export.log",
         )?;
+        // The id tables of the 1.13-era data fixers, for upgrading saves made before 1.13
+        // (horizon-world's datafix/tables.rs and block_state_data.rs).
+        run.stage();
+        let datafix = single(
+            "datafix tables",
+            "datafix-tables.json",
+            &["VanillaDataFixTablesExporter.java"],
+            "datafix_exporters_sha256",
+            "server_sha256",
+            "datafix-tables/classes",
+            "1G",
+            &[],
+            "datafix-export.log",
+        )?;
         if !split_blocks {
             worldgen_blocks(run, 0)?;
         }
@@ -1041,6 +1094,7 @@ fn steps(
             ("gameplay_exporters_sha256", gameplay),
             ("entity_types_exporters_sha256", entity_types),
             ("behaviour_exporters_sha256", behaviour),
+            ("datafix_exporters_sha256", datafix),
         ])
     });
 
@@ -1055,6 +1109,7 @@ fn steps(
             && run.previous("model_states_sha256") == Some(&run.file_hash("model-states.json")?))
         {
             run.export(
+                CLIENT_SIDE,
                 "model bindings",
                 client_cp,
                 &root.join("client-classes"),
@@ -1097,11 +1152,12 @@ fn steps(
         let command_registries = root.join("command-registries.json");
         run.stage();
         if !(run.previous("command_registries_exporters_sha256") == Some(&command_sources)
-            && command_registries.exists()
+            && reusable_export(&command_registries)
             && run.same("server_sha256"))
         {
             let export = run.local.join("command-registries");
             run.export(
+                SERVER_SIDE,
                 "command registries",
                 server_cp,
                 &export.join("classes"),
@@ -1129,34 +1185,33 @@ fn steps(
             mkdir(&datagen)?;
             let log_path = datagen.join("datagen.log");
             let log = run.log_file(&log_path)?;
+            // A server bundle names the data generator in its manifest; with the client jar as
+            // the server side (a Prism install has no server jar) the classpath names it instead.
+            let args = if run.server_from_client {
+                vec![
+                    "-cp".into(),
+                    run.server_classpath.clone(),
+                    "net.minecraft.data.Main".into(),
+                    "--reports".into(),
+                    "--output".into(),
+                    "out".into(),
+                ]
+            } else {
+                vec![
+                    "-DbundlerMainClass=net.minecraft.data.Main".into(),
+                    "-jar".into(),
+                    arg(&lock.directory.join("jars").join("server.jar")),
+                    "--reports".into(),
+                    "--output".into(),
+                    "out".into(),
+                ]
+            };
             run.jdk
-                .java(
-                    &[
-                        "-DbundlerMainClass=net.minecraft.data.Main".into(),
-                        "-jar".into(),
-                        arg(&lock.directory.join("jars").join("server.jar")),
-                        "--reports".into(),
-                        "--output".into(),
-                        "out".into(),
-                    ],
-                    Some(&datagen),
-                    &log,
-                )
+                .java(&args, Some(&datagen), &log)
                 .map_err(|e| format!("{e} in the data generator; see {}", log_path.display()))?;
             let reports = datagen.join("out").join("reports");
             install_datagen_reports(root, &reports)?;
             (run.log)(&format!("Ran the data generator{}", took(started)));
-        }
-
-        // The registry and command reports, which the game reads next to these
-        // files when it serves players (a dedicated server, a LAN world): kept
-        // here too, so this folder works when it is copied or mounted alone.
-        let reports = run.local.join("datagen").join("out").join("reports");
-        for name in ["registries.json", "commands.json"] {
-            let (from, to) = (reports.join(name), root.join(name));
-            if from.is_file() && (!to.exists() || !run.same("server_sha256")) {
-                copy(&from, &to)?;
-            }
         }
 
         // The creative inventory (creative-inventory.json): every tab built by vanilla's
@@ -1269,6 +1324,10 @@ fn steps(
             entry("behaviour_exporters_sha256"),
         ),
         (
+            "datafix_exporters_sha256".into(),
+            entry("datafix_exporters_sha256"),
+        ),
+        (
             "command_registries_exporters_sha256".into(),
             command_sources,
         ),
@@ -1356,16 +1415,34 @@ fn extract_member(client: &mut Jar, name: &str, target: &Path) -> Result<(), Str
             return Ok(());
         }
     }
+    let data = zip_bytes(client, name)?;
     mkdir(target.parent().unwrap())?;
-    write(target, &zip_bytes(client, name)?)
+    // Replaced, never written into: another installed version may share the file
+    // (`clone_link_or_copy`).
+    match fs::remove_file(target) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{}: {e}", target.display()))
+        }
+        _ => {}
+    }
+    write(target, &data)
 }
 
 fn datagen_reports_missing(root: &Path) -> bool {
-    ["items.json", "registries.json", "commands.json"]
-        .iter()
-        .any(|name| !root.join(name).is_file())
+    [
+        "items.json",
+        "registries.json",
+        "commands.json",
+        "biome-parameters/overworld.json",
+        "biome-parameters/nether.json",
+    ]
+    .iter()
+    .any(|name| !reusable_export(&root.join(name)))
 }
 
+/// The registry and command reports are kept beside the other files, where the game reads them when
+/// it serves players (a dedicated server, a LAN world), so this folder works when it is copied or
+/// mounted alone.
 fn install_datagen_reports(root: &Path, reports: &Path) -> Result<(), String> {
     for name in ["registries.json", "commands.json"] {
         copy(&reports.join(name), &root.join(name))?;
@@ -1440,13 +1517,29 @@ const BLOCK_BEHAVIOR_FILES: [&str; 6] = [
 /// The chunk generator's resource bundle in `<resources>/worldgen` (see GeneratorData::load), from
 /// the jars: structure templates and the worldgen registries.
 fn worldgen_bundles(run: &Run) -> Result<(), String> {
-    (run.log)("Writing the world generator's bundle");
+    write_worldgen_bundles(
+        &run.server,
+        &run.client,
+        &run.resources.join("worldgen"),
+        run.log,
+    )
+}
+
+/// Writes the chunk generator's bundle in `out` from the `server` and `client` jars. Also
+/// `assemble`'s, which has the client jar alone and passes it for both: it holds both sides'
+/// data pack.
+pub(crate) fn write_worldgen_bundles(
+    server_jar: &Path,
+    client_jar: &Path,
+    out: &Path,
+    log: Log,
+) -> Result<(), String> {
+    (log)("Writing the world generator's bundle");
     let started = Instant::now();
-    let out = run.resources.join("worldgen");
-    mkdir(&out)?;
+    mkdir(out)?;
     // Structure templates: gzip NBT files under structure/<namespace>/<path>.nbt.
     let prefix = "data/minecraft/structure/";
-    let (server, client) = (open_zip(&run.server)?, open_zip(&run.client)?);
+    let (server, client) = (open_zip(server_jar)?, open_zip(client_jar)?);
     // zip_names gives each name once.
     let templates: Vec<String> = zip_names(&server)?
         .into_iter()
@@ -1470,7 +1563,7 @@ fn worldgen_bundles(run: &Run) -> Result<(), String> {
             &pyjson::dumps(&resources, &pyjson::COMPACT),
         )
     })?;
-    (run.log)(&format!(
+    (log)(&format!(
         "Wrote the world generator's bundle{}",
         took(started)
     ));
@@ -1507,6 +1600,7 @@ fn worldgen_blocks(run: &Run, worker: usize) -> Result<(), String> {
     let stamp = structures.join("stamp.json");
     if !stamp_matches(&stamp, &inputs, std::slice::from_ref(&output)) {
         run.export_on(
+            SERVER_SIDE,
             worker,
             "structure blocks",
             &run.server_classpath,
@@ -1624,6 +1718,7 @@ fn worldgen_tables(run: &Run) -> Result<(), String> {
 /// whose blocks are checked for survival or support (trees, flowers, grass, kelp, ...).
 fn export_block_behavior(run: &Run, worker: usize, export: &Path) -> Result<(), String> {
     run.export_on(
+        SERVER_SIDE,
         worker,
         "block behavior",
         &run.server_classpath,
@@ -1660,6 +1755,45 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_or_half_written_export_is_written_again() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-prepare-export-{}", std::process::id()));
+        mkdir(&dir).unwrap();
+        // What a killed exporter leaves: the path exists but holds no document.
+        // A prepare that only checked `exists` kept it, so "prepare again" left
+        // the game crashing on it.
+        assert!(!reusable_export(&dir.join("missing.json")));
+        write(&dir.join("empty.json"), b"").unwrap();
+        assert!(!reusable_export(&dir.join("empty.json")));
+        write(&dir.join("cut.json"), br#"{"states": [}"#).unwrap();
+        assert!(!reusable_export(&dir.join("cut.json")));
+        write(&dir.join("whole.json"), br#"{"states": []}"#).unwrap();
+        assert!(reusable_export(&dir.join("whole.json")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_half_written_manifest_resumes_as_an_empty_one() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-prepare-manifest-{}", std::process::id()));
+        mkdir(&dir).unwrap();
+        let path = dir.join("horizon-resources.json");
+        // Absent, empty, or cut: the next prepare starts every step again
+        // instead of failing at the read for good.
+        assert_eq!(previous_manifest(&path), Value::Object(Vec::new()));
+        write(&path, b"").unwrap();
+        assert_eq!(previous_manifest(&path), Value::Object(Vec::new()));
+        write(&path, br#"{"schema": "#).unwrap();
+        assert_eq!(previous_manifest(&path), Value::Object(Vec::new()));
+        write(&path, br#"{"schema": 2}"#).unwrap();
+        assert_eq!(
+            previous_manifest(&path),
+            Value::Object(vec![("schema".into(), Value::Int("2".into()))])
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn datagen_reports_are_installed_beside_resources_and_missing_reports_need_repair() {
         let dir =
             std::env::temp_dir().join(format!("horizon-prepare-reports-{}", std::process::id()));
@@ -1681,11 +1815,13 @@ mod tests {
             "{\"components\":{\"minecraft:max_stack_size\":64}}",
         )
         .unwrap();
-        write_text(
-            &reports.join("biome_parameters/minecraft/overworld.json"),
-            "{}",
-        )
-        .unwrap();
+        for table in ["overworld.json", "nether.json"] {
+            write_text(
+                &reports.join("biome_parameters/minecraft").join(table),
+                "{}",
+            )
+            .unwrap();
+        }
         install_datagen_reports(&root, &reports).unwrap();
         assert!(!datagen_reports_missing(&root));
         for name in ["registries.json", "commands.json"] {
@@ -1699,10 +1835,23 @@ mod tests {
             .get("minecraft:stone")
             .is_some());
         assert!(root.join("biome-parameters/overworld.json").is_file());
-        for name in ["registries.json", "commands.json", "items.json"] {
+        // An extra file that can't be read is no reason to run the generator again.
+        write(&root.join("biome-parameters/backup.json"), b"").unwrap();
+        for name in [
+            "registries.json",
+            "commands.json",
+            "items.json",
+            "biome-parameters/overworld.json",
+            "biome-parameters/nether.json",
+        ] {
             fs::remove_file(root.join(name)).unwrap();
             assert!(datagen_reports_missing(&root), "{name}");
             install_datagen_reports(&root, &reports).unwrap();
+            // A power cut can leave a file at its full length, all zero bytes.
+            write(&root.join(name), &[0; 64]).unwrap();
+            assert!(datagen_reports_missing(&root), "{name}");
+            install_datagen_reports(&root, &reports).unwrap();
+            assert!(!datagen_reports_missing(&root), "{name}");
         }
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1865,6 +2014,9 @@ mod tests {
         assert!(!root.join("META-INF").exists());
         let damaged = root.join("assets/minecraft/textures/9.png");
         write(&damaged, &[0; 9]).unwrap();
+        // Another version's hard link to the damaged file: the repair must not write into it.
+        let shared = dir.join("shared.png");
+        fs::hard_link(&damaged, &shared).unwrap();
         fs::remove_file(root.join("assets/minecraft/textures/399.png")).unwrap();
         let kept = root.join("assets/minecraft/textures/5.png");
         let before = fs::metadata(&kept).unwrap().modified().unwrap();
@@ -1873,6 +2025,7 @@ mod tests {
             count
         );
         check();
+        assert_eq!(read(&shared).unwrap(), [0; 9]);
         assert_eq!(fs::metadata(&kept).unwrap().modified().unwrap(), before);
         fs::remove_dir_all(dir).unwrap();
     }

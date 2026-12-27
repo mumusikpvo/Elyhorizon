@@ -9,14 +9,14 @@
 // A model vertex (7 words): position / 16, model UV, the face's normal as an
 // axis (0..2 = +x, +y, +z; 3..5 = -x, -y, -z), the part's index in the model.
 const MODEL_WORDS: u32 = 7u;
-// A posed part (25 words): the geometry matrix (16, by columns), then the
+// A posed part (21 words): four xyz transform columns (12), then the
 // normal matrix (9, by columns), its columns already normalized when the
 // part's scale is not uniform (`ModelNormals.trusted` false).
-const PART_WORDS: u32 = 25u;
+const PART_WORDS: u32 = 21u;
 // A job (16 words): first model vertex, vertex count, first part, first output
 // vertex, the texture rect (4 floats), scroll, colour, light, overlay,
 // whether the overlay is the armour glint (its model UV in `glint_uv`), the mode
-// (`SkinJob::mode`: 0 a model, 1 an item's quads, 2 a model with no normal),
+// (`SkinJob::mode`: 0 a model, 1 an item's quads, 2 flat, 3 a flat model),
 // whether its quads cull back faces (`SkinJob::cull`), 1 spare (0: `keep`'s).
 const JOB_WORDS: u32 = 16u;
 // `mesher::Vertex` (11 words): pos (3), uv (2), layer, color, light, normal
@@ -90,6 +90,13 @@ fn skin(
     let glint = jobs[j + 12u] != 0u;
     let mode = jobs[j + 13u];
     let cull = jobs[j + 14u] != 0u;
+    // Match the CPU model walk: signed V identifies the source rect for core/entity.
+    // The overlay is the layer's low 16 bits: the HDR tier and `OIT_ENTITY` ride above it.
+    let base = overlay & 0xffffu;
+    let ordinary = base == 0u || base == 1u || base == 5u
+        || (base >= 16u && base <= 31u);
+    let core = (mode == 0u || mode == 3u) && scroll == 0.0
+        && ordinary && rect.x < rect.z && rect.y < rect.w;
     keep = jobs[j + 15u];
     for (var k = lane; k < count; k += 64u) {
         let v = (first + k) * MODEL_WORDS;
@@ -99,11 +106,11 @@ fn skin(
         let part = first_part + model[v + 6u];
         // glam's Mat4::transform_point3, in its order, each operation rounded.
         var pos = r3(vec3(part_f(part, 0u), part_f(part, 1u), part_f(part, 2u)) * p.x);
-        pos = r3(r3(vec3(part_f(part, 4u), part_f(part, 5u), part_f(part, 6u)) * p.y) + pos);
-        pos = r3(r3(vec3(part_f(part, 8u), part_f(part, 9u), part_f(part, 10u)) * p.z) + pos);
-        pos = r3(vec3(part_f(part, 12u), part_f(part, 13u), part_f(part, 14u)) + pos);
+        pos = r3(r3(vec3(part_f(part, 3u), part_f(part, 4u), part_f(part, 5u)) * p.y) + pos);
+        pos = r3(r3(vec3(part_f(part, 6u), part_f(part, 7u), part_f(part, 8u)) * p.z) + pos);
+        pos = r3(vec3(part_f(part, 9u), part_f(part, 10u), part_f(part, 11u)) + pos);
         // An axis normal times the normal matrix is that column, exactly.
-        let c = 16u + (axis % 3u) * 3u;
+        let c = 12u + (axis % 3u) * 3u;
         var n = vec3(part_f(part, c), part_f(part, c + 1u), part_f(part, c + 2u));
         if axis >= 3u {
             n = -n;
@@ -116,10 +123,10 @@ fn skin(
             normal = (normal & 0x00ffffffu) | (u32(-126 & 0xff) << 24u);
         }
         if mode == 1u {
-            vertex_color = parts[part * PART_WORDS + 16u + axis];
+            vertex_color = parts[part * PART_WORDS + 12u + axis];
             normal = 1u << 24u;
-        } else if mode == 2u {
-            // The eyes render type's layers: no normal (`SkinJob::FLAT`).
+        } else if mode == 2u || mode == 3u {
+            // Eyes and outlines have no normal.
             normal = 0u;
         }
         let o = (dst + k) * VERTEX_WORDS;
@@ -135,6 +142,9 @@ fn skin(
         if glint {
             out[o + 9u] = bitcast<u32>(uv.x);
             out[o + 10u] = bitcast<u32>(uv.y);
+        } else if core {
+            out[o + 9u] = bitcast<u32>(rect.x);
+            out[o + 10u] = bitcast<u32>(-rect.y);
         } else {
             out[o + 9u] = 0u;
             out[o + 10u] = 0u;

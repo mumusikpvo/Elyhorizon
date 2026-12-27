@@ -3,16 +3,26 @@
 //! click-button Respawn`) or any widget by its id in [`tree`] (`horizon-ctl
 //! click done`), whatever screen drew it. Also the mouse cursor the widget
 //! under the mouse asks for.
+use crate::gamepad::ScrollArea;
 use std::cell::{Cell, RefCell};
 
-/// The mouse cursor a frame's widgets asked for (`CursorTypes`; the others
-/// aren't asked for yet).
+/// The mouse cursor a frame's widgets asked for (`CursorTypes`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cursor {
     #[default]
     Arrow,
     PointingHand,
+    /// `CursorTypes.IBEAM`: over a text field that takes input.
+    Ibeam,
     NotAllowed,
+    /// `CursorTypes.RESIZE_NS`: a scroller held vertically (`MerchantScreen`).
+    ResizeNs,
+    /// `CursorTypes.RESIZE_EW`: a slider held horizontally.
+    ResizeEw,
+    /// `CursorTypes.RESIZE_ALL`: only mods ask for it.
+    ResizeAll,
+    /// `CursorTypes.CROSSHAIR`: only mods ask for it.
+    Crosshair,
 }
 
 thread_local! {
@@ -36,6 +46,31 @@ pub fn widget_cursor(hovered: bool, active: bool) {
         });
     }
 }
+/// `AbstractSliderButton.handleCursor`: a dragged slider resizes, a hovered
+/// one points, and an inactive one is not allowed.
+pub fn slider_cursor(hovered: bool, active: bool, dragging: bool) {
+    if hovered {
+        request_cursor(if !active {
+            Cursor::NotAllowed
+        } else if dragging {
+            Cursor::ResizeEw
+        } else {
+            Cursor::PointingHand
+        });
+    }
+}
+
+/// `EditBox.handleCursor`: a hovered text field shows the I-beam, or the
+/// forbidden sign when it takes no input.
+pub fn text_cursor(hovered: bool, editable: bool) {
+    if hovered {
+        request_cursor(if editable {
+            Cursor::Ibeam
+        } else {
+            Cursor::NotAllowed
+        });
+    }
+}
 
 /// The cursor the frame asked for, and back to the arrow for the next one
 /// (the window shows the arrow unless a widget asks).
@@ -46,6 +81,8 @@ pub fn take_cursor() -> Cursor {
 /// A labelled widget in GUI pixels (the coordinates screens take input in).
 #[derive(Clone, Debug)]
 pub struct Widget {
+    /// The screen's registered control id, independent of the drawn label.
+    pub id: Option<&'static str>,
     pub label: String,
     pub x: f32,
     pub y: f32,
@@ -96,6 +133,22 @@ thread_local! {
     /// on-screen keyboard's keys), labelled or not: where a controller can move focus. Drawn since
     /// `end_frame`, the last frame's, and how many frames rotated.
     static TARGETS: RefCell<(Vec<Target>, Vec<Target>, u64)> = const { RefCell::new((Vec::new(), Vec::new(), 0)) };
+    /// The buttons drawn since the last `end_frame` that declared their job, and the last frame's.
+    static ACTIONS: RefCell<(Vec<DeclaredAction>, Vec<DeclaredAction>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    /// The pad drives, so declared buttons show their glyph (labels leave it room).
+    static ACTION_GLYPHS: Cell<bool> = const { Cell::new(false) };
+    /// The screen the buttons in `ACTIONS` were declared on, the same two frames.
+    static ACTION_SCREENS: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    /// The lists drawn with a scrollbar since `end_frame`, and the last frame's.
+    static SCROLL_AREAS: RefCell<(Vec<ScrollArea>, Vec<ScrollArea>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    /// The steps screens declared since `end_frame` ([`focus_link`]), and the last frame's.
+    static FOCUS_LINKS: RefCell<(Vec<FocusLink>, Vec<FocusLink>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    /// The targets whose value left and right step ([`steps_value`]) since `end_frame`, and the
+    /// last frame's.
+    static STEPPERS: RefCell<(Vec<[f32; 4]>, Vec<[f32; 4]>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    /// The targets whose focus outline is drawn around a rectangle of its own ([`outlined_by`]),
+    /// as (target, outline), since `end_frame`, and the last frame's.
+    static OUTLINES: RefCell<(Vec<[[f32; 4]; 2]>, Vec<[[f32; 4]; 2]>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
 /// Splitscreen: one player's buttons and focus targets, kept aside while another player's game
@@ -104,17 +157,112 @@ thread_local! {
 pub struct Saved(
     (Vec<Widget>, Vec<Widget>, u64),
     (Vec<Target>, Vec<Target>, u64),
+    (Vec<DeclaredAction>, Vec<DeclaredAction>),
+    bool,
+    (u64, u64),
+    (Vec<ScrollArea>, Vec<ScrollArea>),
+    (Vec<FocusLink>, Vec<FocusLink>),
+    (Vec<[f32; 4]>, Vec<[f32; 4]>),
+    (Vec<[[f32; 4]; 2]>, Vec<[[f32; 4]; 2]>),
 );
 
 /// This thread's buttons and targets, leaving none.
 pub fn take() -> Saved {
-    Saved(WIDGETS.take(), TARGETS.take())
+    Saved(
+        WIDGETS.take(),
+        TARGETS.take(),
+        ACTIONS.take(),
+        ACTION_GLYPHS.take(),
+        ACTION_SCREENS.take(),
+        SCROLL_AREAS.take(),
+        FOCUS_LINKS.take(),
+        STEPPERS.take(),
+        OUTLINES.take(),
+    )
 }
 
 /// Bring back what [`take`] kept.
 pub fn put(saved: Saved) {
     WIDGETS.set(saved.0);
     TARGETS.set(saved.1);
+    SCROLL_AREAS.set(saved.5);
+    FOCUS_LINKS.set(saved.6);
+    STEPPERS.set(saved.7);
+    OUTLINES.set(saved.8);
+    ACTIONS.set(saved.2);
+    ACTION_GLYPHS.set(saved.3);
+    ACTION_SCREENS.set(saved.4);
+}
+
+/// A button's job on its screen. A screen declares it ([`crate::ui::action_button`]) and the
+/// controller's button, its glyph and its place on every pad follow (docs/controllers.md,
+/// "Adding a screen").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Leaves the screen, keeping what was set.
+    Done,
+    /// Goes back one screen.
+    Back,
+    /// Leaves the screen, dropping what was set.
+    Cancel,
+    /// Applies what was set and stays or leaves as the screen does.
+    Apply,
+    /// Opens the options.
+    Options,
+    /// Leaves the game or the world: the pad moves the focus here, and A confirms.
+    Exit,
+}
+
+/// A button that declared its job, as last drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeclaredAction {
+    pub action: Action,
+    pub rect: [f32; 4],
+    pub enabled: bool,
+}
+
+/// `rect` is the button doing `action` on this screen; see [`crate::ui::action_button`], for a
+/// screen that draws its buttons itself.
+pub fn declare_action(action: Action, rect: [f32; 4], enabled: bool) {
+    ACTIONS.with_borrow_mut(|(current, _)| {
+        if current.len() < 16 {
+            current.push(DeclaredAction {
+                action,
+                rect,
+                enabled,
+            });
+        }
+    });
+}
+
+/// The buttons of the last drawn frame that declared their job, if it drew `screen`: until the
+/// screen just opened is drawn, the one it replaced can't be pressed.
+pub fn last_actions(screen: u64) -> Vec<DeclaredAction> {
+    if ACTION_SCREENS.get().1 != screen {
+        return Vec::new();
+    }
+    ACTIONS.with_borrow(|(_, last)| last.clone())
+}
+
+/// The frame being drawn shows `screen` (the controller's own key for it).
+pub fn set_action_screen(screen: u64) {
+    ACTION_SCREENS.set((screen, ACTION_SCREENS.get().1));
+}
+
+/// Whether declared buttons are showing their glyph: only while the pad drives.
+pub fn set_action_glyphs(on: bool) {
+    ACTION_GLYPHS.set(on);
+}
+
+/// How much of a declared button's left the glyph takes from its label: a face button's, the only
+/// kind declared buttons show, and no family's is wider than its art. The registered glyph
+/// provider answers how wide that is.
+pub fn action_glyph_room() -> f32 {
+    if ACTION_GLYPHS.get() {
+        crate::pad_glyph::face_width() + 3.0
+    } else {
+        0.0
+    }
 }
 
 /// An interactive rectangle (GUI pixels) a controller can focus and click.
@@ -122,13 +270,15 @@ pub fn target(rect: [f32; 4]) {
     target_as(rect, Kind::Button);
 }
 
+const MAX_FOCUS_TARGETS: usize = 1024;
+
 /// An interactive rectangle of a given kind.
 pub fn target_as(rect: [f32; 4], kind: Kind) {
     if !rect.iter().all(|v| v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
         return;
     }
     TARGETS.with_borrow_mut(|(current, _, _)| {
-        if current.len() < 1024 {
+        if current.len() < MAX_FOCUS_TARGETS {
             current.push(Target { rect, kind });
         }
     });
@@ -155,6 +305,148 @@ pub fn clip_targets(mark: usize, y0: f32, y1: f32) {
     });
 }
 
+/// How many labelled widgets and targets the frame has so far, for [`clip_frame`].
+pub fn frame_mark() -> (usize, usize) {
+    let labelled = WIDGETS.with_borrow(|(current, _, _)| current.len());
+    (labelled, targets_mark())
+}
+
+/// Drop the labelled widgets and targets since `mark` whose middle isn't in `y0..y1` (GUI pixels):
+/// what a scrolling body clipped away, where a press wouldn't land.
+pub fn clip_frame((labelled, targets): (usize, usize), y0: f32, y1: f32) {
+    let shown = |y: f32, h: f32| (y0..y1).contains(&(y + h / 2.0));
+    WIDGETS.with_borrow_mut(|(current, _, _)| {
+        let mut at = 0;
+        current.retain(|w| {
+            at += 1;
+            at <= labelled || shown(w.y, w.h)
+        });
+    });
+    TARGETS.with_borrow_mut(|(current, _, _)| {
+        let mut at = 0;
+        current.retain(|t| {
+            at += 1;
+            at <= targets || shown(t.rect[1], t.rect[3])
+        });
+    });
+}
+
+/// A prompt comes up over what the frame drew so far: what it covers can't be reached, by the
+/// pointer or a controller, so its widgets, targets, declared buttons and lists go.
+pub fn cover_frame() {
+    WIDGETS.with_borrow_mut(|(current, _, _)| current.clear());
+    TARGETS.with_borrow_mut(|(current, _, _)| current.clear());
+    ACTIONS.with_borrow_mut(|(current, _)| current.clear());
+    SCROLL_AREAS.with_borrow_mut(|(current, _)| current.clear());
+    FOCUS_LINKS.with_borrow_mut(|(current, _)| current.clear());
+    STEPPERS.with_borrow_mut(|(current, _)| current.clear());
+    OUTLINES.with_borrow_mut(|(current, _)| current.clear());
+}
+
+/// This frame drew a list with something to scroll, in `rect`, scrolled `amount`
+/// of `max`: a focus step goes through its hidden rows before it leaves
+/// (`gamepad::list_step`).
+pub fn scroll_area(rect: [f32; 4], amount: f32, max: f32) {
+    let _ = try_scroll_area(rect, amount, max);
+}
+
+/// Register a list within the same per-frame limit as focus targets.
+pub fn try_scroll_area(rect: [f32; 4], amount: f32, max: f32) -> bool {
+    let area = ScrollArea {
+        rect,
+        amount,
+        up: amount > 0.5,
+        down: amount < max - 0.5,
+    };
+    SCROLL_AREAS.with_borrow_mut(|(current, _)| {
+        if current.len() >= MAX_FOCUS_TARGETS {
+            return false;
+        }
+        current.push(area);
+        true
+    })
+}
+
+/// The lists the last drawn frame could scroll.
+pub fn last_scroll_areas() -> Vec<ScrollArea> {
+    SCROLL_AREAS.with_borrow(|(_, last)| last.clone())
+}
+
+/// A point the open screen's list scrolls under: `at` when it is over one, else
+/// the same column at the list's middle. For the right stick, which scrolls the
+/// list wherever the hidden pointer is.
+pub fn over_scroll_area(at: (f32, f32)) -> (f32, f32) {
+    SCROLL_AREAS.with_borrow(|(_, last)| {
+        let over = |a: &ScrollArea| (a.rect[1]..a.rect[1] + a.rect[3]).contains(&at.1);
+        match last.first() {
+            Some(area) if !last.iter().any(over) => (at.0, area.rect[1] + area.rect[3] / 2.0),
+            _ => at,
+        }
+    })
+}
+
+/// A step the arrows and the D-pad take that the rectangles don't show: `down` (else up) from
+/// a focus whose middle is in `from`, to the target at `to`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FocusLink {
+    pub from: [f32; 4],
+    pub down: bool,
+    pub to: [f32; 4],
+}
+
+/// Down (or up) from what is in `from` goes to `to`: a screen whose layout puts the next control
+/// off to one side, where vanilla's step would pass it by (the settings shell's search field over
+/// its list, on a screen with no page list).
+pub fn focus_link(from: [f32; 4], down: bool, to: [f32; 4]) {
+    FOCUS_LINKS.with_borrow_mut(|(current, _)| current.push(FocusLink { from, down, to }));
+}
+
+/// Where the last drawn frame said a step `down` (else up) from `focus` goes, if it said.
+pub fn linked_step(focus: [f32; 4], down: bool) -> Option<[f32; 4]> {
+    let [x, y, w, h] = focus;
+    let middle = (x + w / 2.0, y + h / 2.0);
+    FOCUS_LINKS.with_borrow(|(_, last)| {
+        last.iter()
+            .find(|l| {
+                let [lx, ly, lw, lh] = l.from;
+                l.down == down
+                    && (lx..lx + lw).contains(&middle.0)
+                    && (ly..ly + lh).contains(&middle.1)
+            })
+            .map(|l| l.to)
+    })
+}
+
+/// Left and right on the target at `rect` step its value, back and on, rather than move the focus
+/// (the settings shell's choices, whose `<` `>` say so): Right as a press, Left as a Shift press.
+pub fn steps_value(rect: [f32; 4]) {
+    STEPPERS.with_borrow_mut(|(current, _)| current.push(rect));
+}
+
+/// Whether the last drawn frame said left and right step the value of the target at `focus`.
+pub fn last_steps_value(focus: [f32; 4]) -> bool {
+    let same = |rect: &[f32; 4]| rect.iter().zip(focus).all(|(a, b)| (a - b).abs() < 0.5);
+    STEPPERS.with_borrow(|(_, last)| last.iter().any(same))
+}
+
+/// The focus outline of the target at `rect` goes around `outline`, not on `rect`'s own edge: a
+/// run of chat text, whose outline keeps a pixel clear of the text while the run's rectangle only
+/// touches its neighbours' (focus steps over rectangles that overlap no one).
+pub fn outlined_by(rect: [f32; 4], outline: [f32; 4]) {
+    OUTLINES.with_borrow_mut(|(current, _)| current.push([rect, outline]));
+}
+
+/// Where the last drawn frame outlines the target at `focus`: its own rectangle unless
+/// [`outlined_by`] said otherwise.
+pub fn last_outline(focus: [f32; 4]) -> [f32; 4] {
+    let same = |rect: &[f32; 4]| rect.iter().zip(focus).all(|(a, b)| (a - b).abs() < 0.5);
+    OUTLINES.with_borrow(|(_, last)| {
+        last.iter()
+            .find(|[rect, _]| same(rect))
+            .map_or(focus, |[_, outline]| *outline)
+    })
+}
+
 /// The focus targets of the last drawn frame.
 pub fn last_targets() -> Vec<Target> {
     TARGETS.with_borrow(|(_, last, _)| last.clone())
@@ -171,7 +463,19 @@ pub fn record(label: &str, rect: [f32; 4], enabled: bool) {
 }
 
 /// The label of a widget of another kind (a slider's "FOV: 70", a tab).
-pub fn record_as(label: &str, [x, y, w, h]: [f32; 4], enabled: bool, kind: Kind) {
+pub fn record_as(label: &str, rect: [f32; 4], enabled: bool, kind: Kind) {
+    record_with_id(None, label, rect, enabled, kind);
+}
+
+/// Register a control with an optional agent-facing id. The id must be
+/// unique on its screen; omit it for data such as a player-named world.
+pub fn record_with_id(
+    id: Option<&'static str>,
+    label: &str,
+    [x, y, w, h]: [f32; 4],
+    enabled: bool,
+    kind: Kind,
+) {
     let label = label.trim();
     if label.is_empty() {
         return;
@@ -179,6 +483,7 @@ pub fn record_as(label: &str, [x, y, w, h]: [f32; 4], enabled: bool, kind: Kind)
     WIDGETS.with_borrow_mut(|(current, _, _)| {
         if current.len() < 512 {
             current.push(Widget {
+                id,
                 label: label.to_owned(),
                 x,
                 y,
@@ -192,27 +497,7 @@ pub fn record_as(label: &str, [x, y, w, h]: [f32; 4], enabled: bool, kind: Kind)
 }
 
 #[cfg(test)]
-mod cursor_tests {
-    use super::*;
-
-    #[test]
-    fn hovered_widgets_ask_for_the_hand_or_not_allowed() {
-        let _ = take_cursor();
-        widget_cursor(false, true);
-        assert_eq!(take_cursor(), Cursor::Arrow);
-        widget_cursor(true, true);
-        assert_eq!(take_cursor(), Cursor::PointingHand);
-        // Taken: the next frame starts from the arrow.
-        assert_eq!(take_cursor(), Cursor::Arrow);
-        widget_cursor(true, false);
-        assert_eq!(take_cursor(), Cursor::NotAllowed);
-        // The last request of a frame wins.
-        widget_cursor(true, false);
-        widget_cursor(false, true);
-        widget_cursor(true, true);
-        assert_eq!(take_cursor(), Cursor::PointingHand);
-    }
-}
+mod cursor_tests;
 
 /// Once per event loop turn with the count of rendered frames: when a new
 /// frame was drawn since the last call, its buttons become the last frame's.
@@ -224,6 +509,22 @@ pub fn end_frame(frames: u64) {
             TARGETS.with_borrow_mut(|(current, last, generation)| {
                 *last = std::mem::take(current);
                 *generation += 1;
+            });
+            ACTIONS.with_borrow_mut(|(current, last)| {
+                *last = std::mem::take(current);
+            });
+            ACTION_SCREENS.set((ACTION_SCREENS.get().0, ACTION_SCREENS.get().0));
+            SCROLL_AREAS.with_borrow_mut(|(current, last)| {
+                *last = std::mem::take(current);
+            });
+            FOCUS_LINKS.with_borrow_mut(|(current, last)| {
+                *last = std::mem::take(current);
+            });
+            STEPPERS.with_borrow_mut(|(current, last)| {
+                *last = std::mem::take(current);
+            });
+            OUTLINES.with_borrow_mut(|(current, last)| {
+                *last = std::mem::take(current);
             });
             NARRATION.with_borrow_mut(|(current, last)| {
                 *last = std::mem::replace(current, Narration::EMPTY);
@@ -406,7 +707,12 @@ pub enum What {
         hovered_row: Option<usize>,
     },
     /// `RecipeButton`: "Recipe for <item>".
-    Recipe { item: String, more: bool },
+    Recipe {
+        item: String,
+        more: bool,
+        /// Its column and row (1-based) in the grid, when narrated.
+        grid: Option<(usize, usize)>,
+    },
     /// `RecipeBookComponent`: one narratable, HOVERED whenever `visible`
     /// (whatever the mouse and the focus), that narrates the widget
     /// `findNarratableWidget` picks among its own one level in, with no
@@ -563,9 +869,17 @@ impl Narratable {
             What::Recipe {
                 item: item.into(),
                 more,
+                grid: None,
             },
             rect,
         )
+    }
+    /// The recipe's column and row (1-based) in its grid, for its narration.
+    pub fn recipe_grid(mut self, column: usize, row: usize) -> Self {
+        if let What::Recipe { grid, .. } = &mut self.what {
+            *grid = Some((column, row));
+        }
+        self
     }
     pub fn key(mut self, key: u64) -> Self {
         self.key = key;
@@ -700,8 +1014,10 @@ pub fn narrating() -> bool {
 
 /// The screen being drawn: what it narrates and which one it is. The
 /// narratables recorded before it in the frame are dropped: the last screen
-/// drawn (an overlay over the screen under it) is the one narrated.
+/// drawn (an overlay over the screen under it) is the one narrated. So are the
+/// jobs declared before it: a popup's buried buttons can't be pressed.
 pub fn begin_screen(info: impl FnOnce() -> ScreenInfo) {
+    ACTIONS.with_borrow_mut(|(current, _)| current.clear());
     if NARRATING.get() {
         NARRATION.with_borrow_mut(|(current, _)| {
             current.screen = Some(info());
@@ -819,144 +1135,7 @@ pub fn take_last_narration() -> Narration {
 }
 
 #[cfg(test)]
-mod narration_tests {
-    use super::*;
-
-    fn frame(n: u64) -> Narration {
-        end_frame(n);
-        take_last_narration()
-    }
-
-    #[test]
-    fn nothing_is_recorded_or_built_unless_narrating() {
-        set_narrating(false);
-        let _ = frame(1000);
-        begin_screen(|| unreachable!("not built while the narrator is off"));
-        narratable(|| unreachable!());
-        narrate_now();
-        let last = frame(1001);
-        assert!(last.screen.is_none() && last.items.is_empty());
-        assert!(!take_narrate_now());
-    }
-
-    #[test]
-    fn a_frame_keeps_the_last_screen_begun_and_its_widgets() {
-        set_narrating(true);
-        let _ = frame(2000);
-        // Without a screen, widgets aren't kept.
-        narratable(|| Narratable::button("Stray", [0.0; 4], true));
-        begin_screen(|| ScreenInfo::new("pause", "Game Menu"));
-        narratable(|| Narratable::button("Back to Game", [0.0, 0.0, 200.0, 20.0], true));
-        frame_tooltip(&[crate::text::Text::literal("Under")]);
-        // An overlay over the pause menu: its own screen and widgets.
-        begin_screen(|| ScreenInfo::new("confirm", "Sure?"));
-        narratable(|| Narratable::button("Yes", [0.0, 30.0, 100.0, 20.0], true));
-        screen_mut(|s| s.title.push('!'));
-        frame_tooltip(&[
-            crate::text::Text::literal("Two"),
-            crate::text::Text::literal("lines"),
-        ]);
-        let last = frame(2001);
-        assert_eq!(last.screen.unwrap().title, "Sure?!");
-        assert_eq!(last.items.len(), 1);
-        assert_eq!(
-            last.items[0].what,
-            What::Button {
-                message: "Yes".into(),
-                active: true
-            }
-        );
-        assert_eq!(last.tooltip.as_deref(), Some("Two lines"));
-        // Taken: read once.
-        assert!(take_last_narration().screen.is_none());
-        // A frame not drawn doesn't rotate.
-        begin_screen(|| ScreenInfo::new("title", ""));
-        assert!(frame(2001).screen.is_none());
-        assert_eq!(frame(2002).screen.unwrap().id, "title");
-        // Switching off drops what was recorded.
-        begin_screen(|| ScreenInfo::new("title", ""));
-        set_narrating(false);
-        assert!(frame(2003).screen.is_none());
-    }
-
-    #[test]
-    fn the_last_widget_recorded_can_be_named_after_the_fact() {
-        set_narrating(true);
-        let _ = frame(3000);
-        begin_screen(|| ScreenInfo::new("select_world", "Select World"));
-        // A shared drawer records the box without its message.
-        narratable(|| Narratable::edit_box("", "abc", [0.0; 4]));
-        last_narratable(|n| {
-            if let What::EditBox { message, .. } = &mut n.what {
-                *message = "Search for worlds".into();
-            }
-            n.order = -1;
-        });
-        let last = frame(3001);
-        assert_eq!(
-            last.items[0].what,
-            What::EditBox {
-                message: "Search for worlds".into(),
-                value: "abc".into(),
-                active: true,
-            }
-        );
-        assert_eq!(last.items[0].order, -1);
-        set_narrating(false);
-        last_narratable(|_| unreachable!("nothing recorded while off"));
-    }
-
-    #[test]
-    fn widgets_drawn_late_can_be_moved_to_where_they_were_added() {
-        set_narrating(true);
-        let _ = frame(4000);
-        begin_screen(|| ScreenInfo::new("command_block", ""));
-        narratable(|| Narratable::button("Done", [0.0; 4], true));
-        narratable(|| Narratable::button("Cancel", [0.0; 4], true));
-        let mark = narratables_mark();
-        narratable(|| Narratable::edit_box("Command", "", [0.0; 4]));
-        narratable(|| Narratable::button("Late", [0.0; 4], true));
-        move_narratables(mark, 0);
-        let order: Vec<String> = frame(4001)
-            .items
-            .iter()
-            .map(|n| match &n.what {
-                What::Button { message, .. } | What::EditBox { message, .. } => message.clone(),
-                _ => String::new(),
-            })
-            .collect();
-        assert_eq!(order, ["Command", "Late", "Done", "Cancel"]);
-        set_narrating(false);
-        assert_eq!(narratables_mark(), 0);
-    }
-
-    #[test]
-    fn widgets_know_who_they_are_and_whether_they_are_narrated() {
-        let a = Narratable::button("A", [10.0, 20.0, 200.0, 20.0], true);
-        let moved = Narratable::button("A", [10.0, 44.0, 200.0, 20.0], true);
-        let slider = Narratable::slider("A", [10.0, 20.0, 200.0, 20.0], true);
-        assert_eq!(
-            a.identity(),
-            Narratable::button("B", a.rect, false).identity()
-        );
-        assert_ne!(a.identity(), moved.identity());
-        assert_ne!(a.identity(), slider.identity());
-        assert_eq!(a.clone().key(7).identity(), 7);
-        assert_ne!(key_of(&"options"), 0);
-        assert!(a.is_active());
-        assert!(!Narratable::button("B", a.rect, false).is_active());
-        assert!(Narratable::edit_box("Search", "", a.rect).is_active());
-        let mut port = Narratable::edit_box("Port", "", a.rect);
-        if let What::EditBox { active, .. } = &mut port.what {
-            *active = false;
-        }
-        assert!(!port.is_active());
-        assert!(Narratable::group(false, a.rect).is_active());
-        let recipe = Narratable::recipe("Torch", true, a.rect).in_group(9);
-        assert_eq!(recipe.parent, Some((9, 0)));
-        assert_eq!(join_for_narration(&["Title", "Message"]), "Title. Message");
-    }
-}
+mod narration_tests;
 
 impl Kind {
     /// The kind's name in the control socket's `ui` reply.
@@ -975,8 +1154,8 @@ impl Kind {
 /// A widget of the `ui` tree: a labelled widget and its focus target merged.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
-    /// The label as a slug up to its `:` (`FOV: 70` is `fov`), `-2`, `-3`
-    /// for repeats; `<kind>-<n>` in draw order without a label.
+    /// The registered control id, or the label as a slug up to its `:`
+    /// with `-2`, `-3` for repeats; `<kind>-<n>` for unlabelled targets.
     pub id: String,
     pub kind: Kind,
     pub label: Option<String>,
@@ -1008,7 +1187,7 @@ pub fn tree(widgets: &[Widget], targets: &[Target], screen: Option<[f32; 2]>) ->
     let mut nodes: Vec<Node> = widgets
         .iter()
         .map(|w| Node {
-            id: String::new(),
+            id: w.id.unwrap_or_default().to_owned(),
             kind: w.kind,
             label: Some(w.label.clone()),
             rect: [w.x, w.y, w.w, w.h],
@@ -1036,8 +1215,14 @@ pub fn tree(widgets: &[Widget], targets: &[Target], screen: Option<[f32; 2]>) ->
             x >= -0.5 && y >= -0.5 && x + nw <= w + 0.5 && y + nh <= h + 0.5
         });
     }
-    let mut seen = std::collections::HashMap::<String, usize>::new();
-    for node in &mut nodes {
+    // A data-driven label (e.g. a world named "Create New World") must not
+    // take a registered control's id even when that label was drawn first.
+    let mut seen: std::collections::HashMap<String, usize> = nodes
+        .iter()
+        .filter(|node| !node.id.is_empty())
+        .map(|node| (node.id.clone(), 1))
+        .collect();
+    for node in nodes.iter_mut().filter(|node| node.id.is_empty()) {
         let base = node
             .label
             .as_deref()
@@ -1061,12 +1246,8 @@ pub fn tree(widgets: &[Widget], targets: &[Target], screen: Option<[f32; 2]>) ->
 /// button whose label contains it. The top-most wins among equals.
 pub fn find(widgets: &[Widget], label: &str) -> Result<Widget, String> {
     let want = label.trim().to_lowercase();
-    let exact: Vec<&Widget> = widgets
-        .iter()
-        .filter(|w| w.label.to_lowercase() == want)
-        .collect();
-    if let Some(w) = exact.last() {
-        return Ok((*w).clone());
+    if let Some(w) = widgets.iter().rfind(|w| w.label.to_lowercase() == want) {
+        return Ok(w.clone());
     }
     let partial: Vec<&Widget> = widgets
         .iter()
@@ -1086,115 +1267,4 @@ pub fn find(widgets: &[Widget], label: &str) -> Result<Widget, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn w(label: &str) -> Widget {
-        Widget {
-            label: label.into(),
-            x: 0.0,
-            y: 0.0,
-            w: 10.0,
-            h: 10.0,
-            enabled: true,
-            kind: Kind::Button,
-        }
-    }
-
-    #[test]
-    fn finds_exact_then_unique_partial() {
-        let list = [w("Play Selected World"), w("Create New World"), w("Back")];
-        assert_eq!(find(&list, "back").unwrap().label, "Back");
-        assert_eq!(find(&list, "create").unwrap().label, "Create New World");
-        assert!(find(&list, "world").is_err());
-        assert!(find(&list, "options").is_err());
-    }
-
-    #[test]
-    fn tree_merges_labels_with_targets_and_names_them() {
-        let slider = Kind::Slider {
-            value: 0.25,
-            track: [4.0, 142.0],
-        };
-        let mut fov = w("FOV: 70");
-        fov.kind = slider;
-        let mut done = w("Done");
-        done.y = 30.0;
-        let mut done2 = w("Done");
-        done2.y = 60.0;
-        let widgets = [fov, w("Video Settings..."), done, done2];
-        let targets = [
-            Target {
-                rect: [0.0, 0.0, 10.0, 10.0],
-                kind: slider,
-            },
-            Target {
-                rect: [0.0, 90.0, 10.0, 10.0],
-                kind: Kind::Row,
-            },
-            Target {
-                rect: [0.0, 100.0, 10.0, 10.0],
-                kind: Kind::Row,
-            },
-        ];
-        let mut probe = w("Done");
-        probe.x = -10_000.0;
-        let widgets = [&[probe][..], &widgets].concat();
-        let nodes = tree(&widgets, &targets, Some([400.0, 200.0]));
-        let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["fov", "video-settings", "done", "done-2", "row-0", "row-1"]
-        );
-        assert_eq!(nodes[0].kind, slider, "the target's kind carries the value");
-        assert_eq!(nodes[4].label, None);
-        assert_eq!(slug("Music & Sounds..."), "music-sounds");
-        assert_eq!(slug("Difficulty: Normal"), "difficulty");
-        assert_eq!(slug("Économie"), "économie");
-    }
-
-    #[test]
-    fn last_lists_buttons_only() {
-        end_frame(100);
-        record("Back", [0.0, 0.0, 5.0, 5.0], true);
-        record_as("FOV: 70", [0.0, 9.0, 5.0, 5.0], true, Kind::Tab(true));
-        end_frame(101);
-        assert_eq!(last().len(), 1);
-        assert_eq!(last_labelled().len(), 2);
-    }
-
-    #[test]
-    fn frames_rotate_only_when_drawn() {
-        record("Respawn", [1.0, 2.0, 3.0, 4.0], true);
-        target_as(
-            [1.0, 2.0, 3.0, 4.0],
-            Kind::Slider {
-                value: 0.5,
-                track: [1.0, 3.0],
-            },
-        );
-        target_as([1.0, 2.0, 0.0, 4.0], Kind::Row);
-        let before = generation();
-        end_frame(1);
-        assert_eq!(last().len(), 1);
-        assert_eq!(last_targets().len(), 1, "an empty rectangle isn't a target");
-        assert!(matches!(last_targets()[0].kind, Kind::Slider { value, .. } if value == 0.5));
-        assert_eq!(last_targets()[0].center(), (2.5, 4.0));
-        end_frame(1);
-        assert_eq!(last().len(), 1);
-        assert_eq!(generation(), before + 1);
-        end_frame(2);
-        assert!(last().is_empty() && last_targets().is_empty());
-        target([0.0, 0.0, 5.0, 5.0]);
-        let mark = targets_mark();
-        target([0.0, 10.0, 5.0, 5.0]);
-        target([0.0, 40.0, 5.0, 5.0]);
-        clip_targets(mark, 8.0, 30.0);
-        end_frame(3);
-        assert_eq!(
-            last_targets().len(),
-            2,
-            "the clipped row is gone, earlier ones stay"
-        );
-    }
-}
+mod tests;

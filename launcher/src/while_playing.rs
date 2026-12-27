@@ -12,10 +12,6 @@ pub(super) struct Aside {
 }
 
 impl Aside {
-    pub(super) fn window_for_login(&self) -> AnyWindowHandle {
-        self.window
-    }
-
     pub(super) fn new(window: AnyWindowHandle) -> Self {
         Aside {
             window,
@@ -31,6 +27,7 @@ impl Launcher {
         // Keep a choice whose save failed available for Retry instead of replacing it from disk.
         if self.settings_save_error.is_none() {
             self.settings.while_playing = Settings::load().while_playing;
+            self.settings_baseline.while_playing = self.settings.while_playing;
         }
         let how = self.settings.while_playing.here();
         if how == WhilePlaying::Stay {

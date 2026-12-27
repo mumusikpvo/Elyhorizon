@@ -14,9 +14,9 @@
 //! Whatever has no faithful 26.3 form is kept as it is and listed in the
 //! report.
 mod density;
-mod features;
+pub(crate) mod features;
 mod noise;
-mod registries;
+pub(crate) mod registries;
 mod settings;
 
 use density::Context;
@@ -24,10 +24,16 @@ use noise::noise;
 pub use noise::parity_base_amplitude;
 use registries::{biome, carver, dimension_type, structure};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, io::Read, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 /// 26.3's data pack format (`version.json`'s `pack_version.data_major`).
 pub const PACK_FORMAT: u64 = 121;
+
+/// Data folders renamed in 26.3 under `data/<namespace>/`: `(26.2 folder, 26.3 folder)`.
+pub const RENAMED_FOLDERS: &[(&str, &str)] = &[
+    ("worldgen/configured_carver", "worldgen/carver"),
+    ("worldgen/configured_feature", "worldgen/feature"),
+];
 
 /// What the upgrade did and what it could not do faithfully.
 #[derive(Default, Debug)]
@@ -41,6 +47,8 @@ pub struct Report {
     pub lossy: BTreeMap<String, usize>,
     /// Types the upgrade does not know, left as they are.
     pub unknown: BTreeMap<String, usize>,
+    /// Whether an unsupported Tectonic setting is present in a target-active layer.
+    pub unsupported_tectonic_config: bool,
 }
 
 impl Report {
@@ -50,12 +58,109 @@ impl Report {
     fn unknown(&mut self, what: impl Into<String>) {
         *self.unknown.entry(what.into()).or_default() += 1;
     }
+    fn tectonic_config_unsupported(&mut self, what: impl Into<String>) {
+        self.unknown(what);
+        self.unsupported_tectonic_config = true;
+    }
 }
 
 /// Every file of a pack, by its path inside the pack (`data/...`,
 /// `pack.mcmeta`), upgraded. Files outside world generation are kept as
 /// they are.
 pub fn upgrade_pack(files: &BTreeMap<String, Vec<u8>>) -> (BTreeMap<String, Vec<u8>>, Report) {
+    upgrade_pack_with_config(files, None)
+}
+
+/// Upgrades a pack, resolving Tectonic density functions with its config when
+/// provided. `config` is the parsed contents of `config/tectonic.json`.
+pub fn upgrade_pack_with_config(
+    files: &BTreeMap<String, Vec<u8>>,
+    config: Option<&Value>,
+) -> (BTreeMap<String, Vec<u8>>, Report) {
+    upgrade_pack_with_context(files, &BTreeMap::new(), config, false)
+}
+
+fn upgrade_pack_with_context(
+    files: &BTreeMap<String, Vec<u8>>,
+    inherited: &BTreeMap<String, Vec<u8>>,
+    config: Option<&Value>,
+    context_includes_current: bool,
+) -> (BTreeMap<String, Vec<u8>>, Report) {
+    let mut root = files.clone();
+    let declarations = overlay_declarations(files);
+    let mut directories: Vec<_> = declarations
+        .iter()
+        .map(|(directory, _)| directory.clone())
+        .collect();
+    directories.sort_by(|left, right| {
+        Path::new(right)
+            .components()
+            .count()
+            .cmp(&Path::new(left).components().count())
+            .then_with(|| left.cmp(right))
+    });
+    let mut extracted = BTreeMap::new();
+    for directory in directories {
+        let prefix = format!("{directory}/");
+        let child: BTreeMap<String, Vec<u8>> = root
+            .iter()
+            .filter_map(|(path, bytes)| {
+                path.strip_prefix(&prefix)
+                    .map(|relative| (relative.to_owned(), bytes.clone()))
+            })
+            .collect();
+        if child.is_empty() {
+            continue;
+        }
+        root.retain(|path, _| !path.starts_with(&prefix));
+        extracted.insert(directory, child);
+    }
+
+    let mut base_context = inherited.clone();
+    if !context_includes_current {
+        base_context.extend(root.clone());
+    }
+    let overlays: Vec<_> = declarations
+        .into_iter()
+        .filter_map(|(directory, target_active)| {
+            extracted
+                .remove(&directory)
+                .map(|child| (directory, child, target_active))
+        })
+        .collect();
+    let mut effective = base_context.clone();
+    for (_, child, target_active) in &overlays {
+        if *target_active {
+            effective.extend(child.clone());
+        }
+    }
+    let (mut out, mut report) = upgrade_pack_level(&root, &effective, config);
+    for issue in overlay_format_issues(files) {
+        report.unknown(issue);
+    }
+    for (directory, files, target_active) in overlays {
+        let mut child_context = if target_active {
+            effective.clone()
+        } else {
+            base_context.clone()
+        };
+        if !target_active {
+            child_context.extend(files.clone());
+        }
+        let (upgraded, nested) = upgrade_pack_with_context(&files, &child_context, config, true);
+        merge_report(&mut report, &directory, nested, target_active);
+        for (path, bytes) in upgraded {
+            out.insert(format!("{directory}/{path}"), bytes);
+        }
+    }
+    (out, report)
+}
+
+fn upgrade_pack_level(
+    files: &BTreeMap<String, Vec<u8>>,
+    context_files: &BTreeMap<String, Vec<u8>>,
+    config: Option<&Value>,
+) -> (BTreeMap<String, Vec<u8>>, Report) {
     let mut report = Report::default();
     let mut json: BTreeMap<String, Value> = BTreeMap::new();
     let mut out: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -73,7 +178,16 @@ pub fn upgrade_pack(files: &BTreeMap<String, Vec<u8>>) -> (BTreeMap<String, Vec<
             }
         }
     }
-    let mut ctx = Context::new(&json);
+    let context_json = context_files
+        .iter()
+        .filter_map(|(path, bytes)| {
+            (path.starts_with("data/") && path.ends_with(".json"))
+                .then(|| serde_json::from_slice::<Value>(bytes).ok())
+                .flatten()
+                .map(|value| (path.clone(), value))
+        })
+        .collect();
+    let mut ctx = Context::new(&context_json, config);
     let mut written: BTreeMap<String, Value> = BTreeMap::new();
     for (path, v) in &json {
         let Some(file) = PackFile::parse(path) else {
@@ -99,11 +213,10 @@ pub fn upgrade_pack(files: &BTreeMap<String, Vec<u8>>) -> (BTreeMap<String, Vec<
             }
             _ => None,
         };
-        let path = match file.registry.as_str() {
-            "worldgen/configured_carver" => file.with_registry("worldgen/carver"),
-            "worldgen/configured_feature" => file.with_registry("worldgen/feature"),
-            _ => path.clone(),
-        };
+        let path = RENAMED_FOLDERS
+            .iter()
+            .find_map(|&(old, new)| (file.registry == old).then(|| file.with_registry(new)))
+            .unwrap_or_else(|| path.clone());
         match upgraded {
             Some(u) => {
                 *report.upgraded.entry(file.registry.clone()).or_default() += 1;
@@ -136,6 +249,133 @@ pub fn upgrade_pack(files: &BTreeMap<String, Vec<u8>>) -> (BTreeMap<String, Vec<
     (out, report)
 }
 
+fn overlay_declarations(files: &BTreeMap<String, Vec<u8>>) -> Vec<(String, bool)> {
+    let Some(meta) = files
+        .get("pack.mcmeta")
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+    else {
+        return Vec::new();
+    };
+    let mut declarations: Vec<(String, bool)> = Vec::new();
+    for key in ["overlays", "fabric:overlays", "neoforge:overlays"] {
+        let Some(entries) = meta
+            .get(key)
+            .and_then(|section| section.get("entries"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for entry in entries {
+            let Some(directory) = entry.get("directory").and_then(Value::as_str) else {
+                continue;
+            };
+            if !is_inside(Path::new(directory)) {
+                continue;
+            }
+            let target_active = match overlay_format_range(entry) {
+                Some((min, max)) => {
+                    let target = (PACK_FORMAT as i64, 0);
+                    min <= target && target <= max
+                }
+                None => key != "overlays",
+            };
+            if let Some((_, active)) = declarations.iter_mut().find(|(name, _)| name == directory) {
+                *active |= target_active;
+            } else {
+                declarations.push((directory.to_owned(), target_active));
+            }
+        }
+    }
+    declarations
+}
+
+fn overlay_format_issues(files: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let Some(meta) = files
+        .get("pack.mcmeta")
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(entries) = meta
+        .get("overlays")
+        .and_then(|section| section.get("entries"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let target = (PACK_FORMAT as i64, 0);
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let directory = entry.get("directory")?.as_str()?;
+            match overlay_format_range(entry) {
+                Some((min, max)) if min <= target && target <= max => None,
+                Some(_) => Some(format!(
+                    "format overlay {directory:?} does not include target data pack format {PACK_FORMAT}"
+                )),
+                None => Some(format!(
+                    "format overlay {directory:?} has no readable range for target data pack format {PACK_FORMAT}"
+                )),
+            }
+        })
+        .collect()
+}
+
+fn overlay_format_range(entry: &Value) -> Option<((i64, i64), (i64, i64))> {
+    match (entry.get("min_format"), entry.get("max_format")) {
+        (Some(min), Some(max)) => Some((overlay_format(min)?, overlay_format(max)?)),
+        (Some(_), None) | (None, Some(_)) => None,
+        (None, None) => legacy_overlay_format_range(entry.get("formats")?),
+    }
+}
+
+fn overlay_format(value: &Value) -> Option<(i64, i64)> {
+    if let Some(major) = value.as_i64() {
+        return Some((major, 0));
+    }
+    let parts = value.as_array()?;
+    Some((
+        parts.first()?.as_i64()?,
+        parts.get(1).and_then(Value::as_i64).unwrap_or(0),
+    ))
+}
+
+fn legacy_overlay_format_range(value: &Value) -> Option<((i64, i64), (i64, i64))> {
+    let (min, max) = if let Some(format) = value.as_i64() {
+        (format, format)
+    } else if let Some(range) = value.as_array() {
+        let min = range.first()?.as_i64()?;
+        let max = range.get(1).and_then(Value::as_i64).unwrap_or(min);
+        (min, max)
+    } else {
+        let range = value.as_object()?;
+        (
+            range.get("min_inclusive")?.as_i64()?,
+            range.get("max_inclusive")?.as_i64()?,
+        )
+    };
+    Some(((min, 0), (max, 0)))
+}
+
+fn merge_report(report: &mut Report, prefix: &str, nested: Report, target_active: bool) {
+    for (registry, count) in nested.upgraded {
+        *report.upgraded.entry(registry).or_default() += count;
+    }
+    report.added.extend(
+        nested
+            .added
+            .into_iter()
+            .map(|path| format!("{prefix}/{path}")),
+    );
+    for (what, count) in nested.lossy {
+        *report.lossy.entry(what).or_default() += count;
+    }
+    report.unsupported_tectonic_config |= target_active && nested.unsupported_tectonic_config;
+    for (what, count) in nested.unknown {
+        *report.unknown.entry(what).or_default() += count;
+    }
+}
+
 fn pretty(v: &Value) -> Vec<u8> {
     let mut bytes = serde_json::to_vec_pretty(v).unwrap_or_default();
     bytes.push(b'\n');
@@ -153,7 +393,56 @@ fn mcmeta(mut meta: Value) -> Value {
             d.push_str(" (upgraded to 26.3)");
         }
     }
+    for key in ["overlays", "fabric:overlays", "neoforge:overlays"] {
+        if let Some(entries) = meta
+            .get_mut(key)
+            .and_then(|section| section.get_mut("entries"))
+            .and_then(Value::as_array_mut)
+        {
+            for entry in entries {
+                let Some(entry) = entry.as_object_mut() else {
+                    continue;
+                };
+                let range = entry.get("formats").and_then(legacy_overlay_format_range);
+                if let Some((min, max)) = range {
+                    if !entry.contains_key("min_format") {
+                        entry.insert("min_format".into(), format_value(min));
+                    }
+                    if !entry.contains_key("max_format") {
+                        entry.insert("max_format".into(), format_value(max));
+                    }
+                }
+                if !entry.contains_key("formats")
+                    && let (Some(min), Some(max)) = (
+                        entry.get("min_format").and_then(overlay_format),
+                        entry.get("max_format").and_then(overlay_format),
+                    )
+                    && min.0 < PACK_FORMAT as i64
+                {
+                    let old_max = max.0.min(PACK_FORMAT as i64 - 1);
+                    if min.0 <= old_max {
+                        entry.insert(
+                            "formats".into(),
+                            if min.0 == old_max {
+                                json!(min.0)
+                            } else {
+                                json!([min.0, old_max])
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
     meta
+}
+
+fn format_value((major, minor): (i64, i64)) -> Value {
+    if minor == 0 {
+        json!(major)
+    } else {
+        json!([major, minor])
+    }
 }
 
 /// `data/<ns>/<registry...>/<path>.json`, split by the registries the
@@ -256,16 +545,56 @@ fn states(v: &mut Value) {
 /// A pack's files by their path inside it, from a zip or a folder. A zip
 /// whose `pack.mcmeta` sits in one top folder is read from that folder.
 pub fn read_pack(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    read_pack_at(path, None)
+}
+
+/// A resource pack embedded in a mod jar, selected by its directory under
+/// `resourcepacks/`. Nested format overlays stay inside the returned pack.
+pub fn read_resourcepack(path: &Path, name: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {
+        return Err(format!("invalid resource pack name {name:?}"));
+    }
+    let prefix = format!("resourcepacks/{name}/");
+    if path.is_dir() {
+        let resourcepacks = path.join("resourcepacks");
+        let selected = resourcepacks.join(name);
+        for directory in [&resourcepacks, &selected] {
+            if fs::symlink_metadata(directory)
+                .map_err(|e| format!("{}: {e}", directory.display()))?
+                .file_type()
+                .is_symlink()
+            {
+                return Err(format!(
+                    "{}: symbolic links are not allowed in resource-pack selection",
+                    directory.display()
+                ));
+            }
+        }
+        return read_pack(&selected);
+    }
+    read_pack_at(path, Some(&prefix))
+}
+
+fn read_pack_at(path: &Path, prefix: Option<&str>) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let mut files = BTreeMap::new();
     if path.is_dir() {
         let mut stack = vec![path.to_path_buf()];
         while let Some(dir) = stack.pop() {
             for entry in fs::read_dir(&dir).map_err(|e| at(&e))? {
-                let p = entry.map_err(|e| at(&e))?.path();
-                if p.is_dir() {
+                let entry = entry.map_err(|e| at(&e))?;
+                let p = entry.path();
+                let file_type = entry.file_type().map_err(|e| at(&e))?;
+                if file_type.is_symlink() {
+                    return Err(at(&format!(
+                        "{}: symbolic links are not allowed in pack folders",
+                        p.display()
+                    )));
+                } else if file_type.is_dir() {
                     stack.push(p);
-                } else if let Ok(rel) = p.strip_prefix(path) {
+                } else if file_type.is_file()
+                    && let Ok(rel) = p.strip_prefix(path)
+                {
                     let rel = rel.to_string_lossy().replace('\\', "/");
                     files.insert(rel, fs::read(&p).map_err(|e| at(&e))?);
                 }
@@ -273,7 +602,8 @@ pub fn read_pack(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         }
     } else {
         let file = fs::File::open(path).map_err(|e| at(&e))?;
-        let mut zip = zip::ZipArchive::new(file).map_err(|e| at(&e))?;
+        let mut zip = crate::zip_intake::open(file).map_err(|e| at(&e))?;
+        let mut budget = crate::entry::Budget::archive();
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i).map_err(|e| at(&e))?;
             if entry.is_dir() {
@@ -286,12 +616,21 @@ pub fn read_pack(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
             if entry.enclosed_name().is_none() || !is_inside(Path::new(&raw)) {
                 return Err(at(&format!("entry {raw:?} leaves the pack")));
             }
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).map_err(|e| at(&e))?;
-            files.insert(raw, bytes);
+            let relative = match prefix {
+                Some(prefix) => match raw.strip_prefix(prefix) {
+                    Some(relative) => relative.to_owned(),
+                    None => continue,
+                },
+                None => raw,
+            };
+            let declared = entry.size();
+            let bytes = budget
+                .read(&mut entry, declared, crate::entry::MAX_FILE)
+                .map_err(|e| at(&format!("{relative}: {e}")))?;
+            files.insert(relative, bytes);
         }
     }
-    if !files.contains_key("pack.mcmeta") {
+    if prefix.is_none() && !files.contains_key("pack.mcmeta") {
         let top = files
             .keys()
             .find_map(|k| k.strip_suffix("/pack.mcmeta").filter(|t| !t.contains('/')))
@@ -312,12 +651,74 @@ pub fn read_pack(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
 /// Upgrades the pack at `input` into the folder `out`, which must not
 /// exist yet (a world's `datapacks/<name>`).
 pub fn upgrade_into(input: &Path, out: &Path) -> Result<Report, String> {
+    upgrade_into_with_config(input, out, None)
+}
+
+/// Upgrades a pack with optional Tectonic config values.
+pub fn upgrade_into_with_config(
+    input: &Path,
+    out: &Path,
+    config: Option<&Value>,
+) -> Result<Report, String> {
+    ensure_out_absent(out)?;
+    upgrade_files_into(read_pack(input)?, out, config)
+}
+
+/// Upgrades an embedded resource pack into the folder `out`.
+pub fn upgrade_resourcepack_into(input: &Path, name: &str, out: &Path) -> Result<Report, String> {
+    upgrade_resourcepack_into_with_config(input, name, out, None)
+}
+
+/// Upgrades an embedded resource pack with optional Tectonic config values.
+pub fn upgrade_resourcepack_into_with_config(
+    input: &Path,
+    name: &str,
+    out: &Path,
+    config: Option<&Value>,
+) -> Result<Report, String> {
+    ensure_out_absent(out)?;
+    upgrade_files_into(read_resourcepack(input, name)?, out, config)
+}
+
+fn upgrade_files_into(
+    files: BTreeMap<String, Vec<u8>>,
+    out: &Path,
+    config: Option<&Value>,
+) -> Result<Report, String> {
+    let (upgraded, report) = upgrade_pack_with_config(&files, config);
+    if report.unsupported_tectonic_config
+        && let Some(issue) = report
+            .unknown
+            .keys()
+            .find(|what| what.starts_with("Tectonic config"))
+    {
+        return Err(format!(
+            "cannot upgrade Tectonic density functions: {issue}"
+        ));
+    }
+    write_pack(upgraded, out)?;
+    Ok(report)
+}
+
+fn ensure_out_absent(out: &Path) -> Result<(), String> {
+    if out.exists() {
+        Err(format!("{} already exists", out.display()))
+    } else {
+        Ok(())
+    }
+}
+
+/// The pack at `input` as it is into the folder `out`, which must not exist yet: a pack already in
+/// 26.3's formats.
+pub fn copy_into(input: &Path, out: &Path) -> Result<(), String> {
     if out.exists() {
         return Err(format!("{} already exists", out.display()));
     }
-    let files = read_pack(input)?;
-    let (upgraded, report) = upgrade_pack(&files);
-    for (path, bytes) in upgraded {
+    write_pack(read_pack(input)?, out)
+}
+
+fn write_pack(files: BTreeMap<String, Vec<u8>>, out: &Path) -> Result<(), String> {
+    for (path, bytes) in files {
         if !is_inside(Path::new(&path)) {
             return Err(format!("{path}: leaves {}", out.display()));
         }
@@ -327,7 +728,7 @@ pub fn upgrade_into(input: &Path, out: &Path) -> Result<Report, String> {
         }
         fs::write(&target, bytes).map_err(|e| format!("{}: {e}", target.display()))?;
     }
-    Ok(report)
+    Ok(())
 }
 
 /// Whether `path` is a plain relative path: no root, drive, `.` or `..`.
@@ -404,6 +805,28 @@ mod tests {
     }
 
     #[test]
+    fn a_noise_with_no_octaves_becomes_one_muted_octave() {
+        // How a void pack turns off vanilla's iceberg noises. The game's reader
+        // has a test for this form (`decode_noise`).
+        let (v, report) = up(
+            "data/x/worldgen/noise/n.json",
+            json!({"firstOctave": -1000, "amplitudes": []}),
+        );
+        assert_eq!(v, json!({"base_octave": 0, "amplitude_modifiers": [0.0]}));
+        assert!(report.lossy.is_empty(), "{:?}", report.lossy);
+    }
+
+    #[test]
+    fn a_spline_without_its_spline_is_ported_not_a_panic() {
+        // A cache over a spline function the pack left without its "spline" field.
+        let (v, _) = up(
+            "data/x/worldgen/density_function/f.json",
+            json!({"type": "minecraft:flat_cache", "argument": {"type": "minecraft:spline"}}),
+        );
+        assert!(v.is_object(), "{v}");
+    }
+
+    #[test]
     fn density_arguments_and_removed_types() {
         let (v, _) = up(
             "data/x/worldgen/density_function/f.json",
@@ -427,6 +850,39 @@ mod tests {
             v,
             json!({"type": "minecraft:noise", "noise": "minecraft:erosion", "shift_x": "minecraft:shift_x",
                 "shift_z": "minecraft:shift_z", "xz_scale": 0.25, "y_scale": 0.0})
+        );
+    }
+
+    #[test]
+    fn weird_scaled_samplers_become_vanilla_s_interval_select() {
+        // 1.21.1's spaghetti caves: the noise sampled at 1/s and scaled by s,
+        // s picked from the rarity input (26.3's overworld/caves/entrances).
+        let n = |s: f64| {
+            json!({"type": "minecraft:mul", "left": {"type": "minecraft:noise",
+            "noise": "minecraft:spaghetti_3d_1", "xz_scale": 1.0 / s, "y_scale": 1.0 / s}, "right": s})
+        };
+        let (v, r) = up(
+            "data/x/worldgen/density_function/f.json",
+            json!({"type": "minecraft:weird_scaled_sampler", "rarity_value_mapper": "type_1",
+                "noise": "minecraft:spaghetti_3d_1", "input": {"type": "minecraft:cache_once",
+                    "argument": "x:rarity"}}),
+        );
+        assert_eq!(
+            v,
+            json!({"type": "minecraft:abs", "input": {"type": "minecraft:interval_select",
+                "input": {"type": "minecraft:cache", "input": "x:rarity"},
+                "thresholds": [-0.5, 0.0, 0.5], "functions": [n(0.75), n(1.0), n(1.5), n(2.0)]}})
+        );
+        assert!(r.unknown.is_empty(), "{:?}", r.unknown);
+        let (v, _) = up(
+            "data/x/worldgen/density_function/g.json",
+            json!({"type": "minecraft:weird_scaled_sampler", "rarity_value_mapper": "type_2",
+                "noise": "minecraft:spaghetti_3d_1", "input": 0.0}),
+        );
+        assert_eq!(v["input"]["thresholds"], json!([-0.75, -0.5, 0.5, 0.75]));
+        assert_eq!(
+            v["input"]["functions"],
+            json!([n(0.5), n(0.75), n(1.0), n(2.0), n(3.0)])
         );
     }
 
@@ -494,6 +950,166 @@ mod tests {
     }
 
     #[test]
+    fn overlay_interpolation_uses_inherited_noise_settings() {
+        let settings = json!({
+            "noise": {"size_horizontal": 2, "size_vertical": 1},
+            "noise_router": {"final_density": "x:f"},
+            "surface_rule": {"type": "minecraft:sequence", "sequence": []}
+        });
+        let files = BTreeMap::from([
+            (
+                "pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121},"overlays":{"entries":[{"directory":"overlay","formats":[121,121]}]}}"#.to_vec(),
+            ),
+            (
+                "data/x/worldgen/noise_settings/s.json".to_owned(),
+                serde_json::to_vec(&settings).unwrap(),
+            ),
+            (
+                "data/x/worldgen/density_function/f.json".to_owned(),
+                serde_json::to_vec(&json!({"type": "minecraft:constant", "argument": 0.0}))
+                    .unwrap(),
+            ),
+            (
+                "overlay/pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121}}"#.to_vec(),
+            ),
+            (
+                "overlay/data/x/worldgen/density_function/f.json".to_owned(),
+                serde_json::to_vec(&json!({"type": "minecraft:interpolated",
+                    "argument": {"type": "minecraft:constant", "argument": 1.0}}))
+                    .unwrap(),
+            ),
+        ]);
+        let (out, _) = upgrade_pack(&files);
+        let overlay_function: Value =
+            serde_json::from_slice(&out["overlay/data/x/worldgen/density_function/f.json"])
+                .unwrap();
+        assert_eq!(
+            overlay_function,
+            json!({"type": "minecraft:interpolated", "cell_size_xz": 8,
+                "cell_size_y": 4, "input": 1.0})
+        );
+    }
+
+    #[test]
+    fn overlay_surface_rule_uses_active_siblings_not_inactive_ones() {
+        let rule = json!({"type": "minecraft:condition",
+            "if_true": {"type": "minecraft:biome", "biome_is": ["x:b", "x:inactive"]},
+            "then_run": {"type": "minecraft:block", "result_state": {"Name": "minecraft:dirt"}}});
+        let settings = json!({"noise": {"size_horizontal": 1, "size_vertical": 2},
+            "noise_router": {}, "surface_rule": rule});
+        let files = BTreeMap::from([
+            (
+                "pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121},"overlays":{"entries":[{"directory":"biomes","formats":[121,121]},{"directory":"surface","formats":[121,121]},{"directory":"inactive","formats":[48,48]}]}}"#.to_vec(),
+            ),
+            (
+                "biomes/data/x/worldgen/biome/b.json".to_owned(),
+                b"{}".to_vec(),
+            ),
+            (
+                "surface/pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121}}"#.to_vec(),
+            ),
+            (
+                "surface/data/x/worldgen/noise_settings/s.json".to_owned(),
+                serde_json::to_vec(&settings).unwrap(),
+            ),
+            (
+                "inactive/data/x/worldgen/biome/inactive.json".to_owned(),
+                b"{}".to_vec(),
+            ),
+        ]);
+        let (out, report) = upgrade_pack(&files);
+        let material_rule: Value = serde_json::from_slice(
+            &out["surface/data/x/worldgen/material_rule/s/upgraded/material_rule.json"],
+        )
+        .unwrap();
+        assert_eq!(material_rule["if_true"]["biome_is"], json!(["x:b"]));
+        assert_eq!(
+            report.lossy.get("surface rule: biomes nothing defines"),
+            Some(&1)
+        );
+        assert!(report.unknown.contains_key(
+            "format overlay \"inactive\" does not include target data pack format 121"
+        ));
+    }
+
+    #[test]
+    fn root_noise_references_keep_a_resource_defined_by_an_active_overlay() {
+        let files = BTreeMap::from([
+            (
+                "pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121},"overlays":{"entries":[{"directory":"noise","formats":[121,121]}]}}"#.to_vec(),
+            ),
+            (
+                "data/x/worldgen/density_function/f.json".to_owned(),
+                br#"{"type":"minecraft:shifted_noise","noise":"tectonic:parameter/continentalness","shift_x":0.0,"shift_y":0.0,"shift_z":0.0,"xz_scale":1.0,"y_scale":1.0}"#.to_vec(),
+            ),
+            (
+                "noise/pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121}}"#.to_vec(),
+            ),
+            (
+                "noise/data/tectonic/worldgen/noise/parameter/continentalness.json".to_owned(),
+                br#"{"firstOctave":-2,"amplitudes":[1.0]}"#.to_vec(),
+            ),
+        ]);
+        let (out, _) = upgrade_pack(&files);
+        let density: Value =
+            serde_json::from_slice(&out["data/x/worldgen/density_function/f.json"]).unwrap();
+        assert_eq!(density["noise"], "tectonic:parameter/continentalness");
+    }
+
+    /// A world pack's 1.21.1 `lithostitched:weighted_selector` (Regions
+    /// Unexplored's tree groups) comes out as 26.3's weighted selector.
+    #[test]
+    fn world_pack_weighted_selectors_are_vanillas() {
+        let old = json!({"type": "lithostitched:weighted_selector", "config": {"features": [
+            {"data": {"feature": "ru:tree/oak", "placement": []}, "weight": 2},
+            {"feature": "ru:tree/big_oak", "placement": []}]}});
+        let new = features::feature(&old, &mut Report::default());
+        assert_eq!(new["type"], "minecraft:weighted_random_selector");
+        assert_eq!(new["features"][0]["weight"], 2);
+        assert_eq!(
+            new["features"][1],
+            json!({"data": {"feature": "ru:tree/big_oak", "placement": []}, "weight": 1})
+        );
+    }
+
+    #[test]
+    fn surface_rules_drop_biomes_nothing_defines() {
+        // 1.21.1 read `biome_is` as keys, so a name nothing defines (Terralith's
+        // "comment" biome) never matched; 26.3 resolves them and refuses the pack.
+        let rule = json!({"type": "minecraft:condition", "if_true": {"type": "minecraft:biome",
+            "biome_is": ["x:b", "x:comment_not_a_biome", "y:other_mods", "minecraft:plains"]},
+            "then_run": {"type": "minecraft:block", "result_state": {"Name": "minecraft:dirt"}}});
+        let settings = json!({"noise": {"min_y": -64, "height": 384, "size_horizontal": 1,
+            "size_vertical": 2}, "noise_router": {}, "surface_rule": rule});
+        let files = BTreeMap::from([
+            (
+                "data/x/worldgen/noise_settings/s.json".to_owned(),
+                serde_json::to_vec(&settings).unwrap(),
+            ),
+            ("data/x/worldgen/biome/b.json".to_owned(), b"{}".to_vec()),
+        ]);
+        let (out, r) = upgrade_pack(&files);
+        let rule: Value = serde_json::from_slice(
+            &out["data/x/worldgen/material_rule/s/upgraded/material_rule.json"],
+        )
+        .unwrap();
+        assert_eq!(
+            rule["if_true"]["biome_is"],
+            json!(["x:b", "minecraft:plains"])
+        );
+        assert_eq!(
+            r.lossy.get("surface rule: biomes nothing defines"),
+            Some(&1)
+        );
+    }
+
+    #[test]
     fn settings_move_aquifers_veins_and_spawn_target() {
         let settings = json!({"noise": {"min_y": -64, "height": 384, "size_horizontal": 1, "size_vertical": 2},
             "noise_router": {"barrier": 1.0, "fluid_level_floodedness": 2.0, "fluid_level_spread": 3.0,
@@ -550,7 +1166,7 @@ mod tests {
         );
         assert_eq!(
             v,
-            json!({"type": "minecraft:disk", "state_provider": "minecraft:clay", "radius": 2})
+            json!({"type": "minecraft:disk", "state_provider": {"id": "minecraft:clay"}, "radius": 2})
         );
         let (v, _) = up(
             "data/x/worldgen/placed_feature/p.json",
@@ -561,6 +1177,95 @@ mod tests {
             v,
             json!({"feature": "x:f", "placement": [{"type": "minecraft:offset", "x": 0, "y": -1, "z": 0}]})
         );
+    }
+
+    #[test]
+    fn random_patches_become_a_counted_offset_placement() {
+        // 1.21.1's random_patch (and flower) tries its placed feature around
+        // the origin; 26.3 spells that as count + trapezoid offset modifiers.
+        let trap =
+            |n: i64| json!({"type": "minecraft:trapezoid", "min": -n, "max": n, "plateau": 0});
+        let (v, r) = up(
+            "data/x/worldgen/configured_feature/f.json",
+            json!({"type": "minecraft:flower", "config": {"tries": 64, "xz_spread": 6, "y_spread": 2,
+                "feature": {"feature": {"type": "minecraft:simple_block", "config": {"to_place": {
+                    "type": "minecraft:simple_state_provider", "state": {"Name": "minecraft:poppy"}}}},
+                "placement": [{"type": "minecraft:block_predicate_filter", "predicate": {
+                    "type": "minecraft:matching_blocks", "blocks": "minecraft:air"}}]}}}),
+        );
+        assert_eq!(
+            v,
+            json!({"type": "minecraft:simple_random_selector", "features": [{
+                "feature": {"type": "minecraft:simple_block", "to_place": {"id": "minecraft:poppy"}},
+                "placement": [{"type": "minecraft:count", "count": 64},
+                    {"type": "minecraft:offset", "x": trap(6), "y": trap(2), "z": trap(6)},
+                    {"type": "minecraft:block_predicate_filter", "predicate": {
+                        "type": "minecraft:matching_blocks", "blocks": "minecraft:air"}}]}]})
+        );
+        assert!(r.unknown.is_empty(), "{:?}", r.unknown);
+        // A patch of a placed feature by id, with the default spread.
+        let (v, _) = up(
+            "data/x/worldgen/configured_feature/g.json",
+            json!({"type": "minecraft:random_patch", "config": {"feature": "x:grass"}}),
+        );
+        assert_eq!(
+            v,
+            json!({"type": "minecraft:simple_random_selector", "features": [{
+                "feature": {"type": "minecraft:simple_random_selector", "features": ["x:grass"]},
+                "placement": [{"type": "minecraft:count", "count": 128},
+                    {"type": "minecraft:offset", "x": trap(7), "y": trap(3), "z": trap(7)}]}]})
+        );
+    }
+
+    #[test]
+    fn biome_effects_of_1_21_1_become_attributes_and_carvers_a_list() {
+        // A 1.21.1 biome: the air carvers by step, and sky, fog, music and
+        // sounds among its effects, colours as integers.
+        let (v, r) = up(
+            "data/x/worldgen/biome/b.json",
+            json!({"temperature": 0.7, "downfall": 0.8, "has_precipitation": true,
+                "carvers": {"air": ["minecraft:cave", "minecraft:canyon"]},
+                "effects": {"sky_color": 7972607, "fog_color": 12638463, "water_color": 9614049,
+                    "water_fog_color": 329011, "grass_color": 10400481, "foliage_color": 8177813,
+                    "grass_color_modifier": "dark_forest",
+                    "mood_sound": {"block_search_extent": 8, "offset": 2.0,
+                        "sound": "minecraft:ambient.cave", "tick_delay": 6000},
+                    "ambient_sound": "minecraft:ambient.crimson_forest.loop",
+                    "additions_sound": {"sound": "minecraft:ambient.crimson_forest.additions",
+                        "tick_chance": 0.0111},
+                    "particle": {"options": {"type": "minecraft:white_ash"}, "probability": 0.1},
+                    "music": {"sound": "minecraft:music.overworld.forest", "min_delay": 12000,
+                        "max_delay": 24000, "replace_current_music": false}},
+                "features": []}),
+        );
+        assert_eq!(v["carvers"], json!(["minecraft:cave", "minecraft:canyon"]));
+        assert_eq!(
+            v["effects"],
+            json!({"water_color": "#92b2e1", "grass_color": "#9eb2e1", "foliage_color": "#7cc895",
+                "grass_color_modifier": "dark_forest"})
+        );
+        let a = &v["attributes"];
+        assert_eq!(a["minecraft:visual/sky_color"], json!("#79a6ff"));
+        assert_eq!(a["minecraft:visual/fog_color"], json!("#c0d8ff"));
+        assert_eq!(a["minecraft:visual/water_fog_color"], json!("#050533"));
+        assert_eq!(
+            a["minecraft:audio/background_music"],
+            json!({"default": {"sound": "minecraft:music.overworld.forest", "min_delay": 12000,
+                "max_delay": 24000}})
+        );
+        assert_eq!(
+            a["minecraft:audio/ambient_sounds"],
+            json!({"mood": {"block_search_extent": 8, "offset": 2.0,
+                    "sound": "minecraft:ambient.cave", "tick_delay": 6000},
+                "loop": "minecraft:ambient.crimson_forest.loop",
+                "additions": {"sound": "minecraft:ambient.crimson_forest.additions", "tick_chance": 0.0111}})
+        );
+        assert_eq!(
+            a["minecraft:visual/ambient_particles"],
+            json!({"modifier": "append", "argument": [{"particle": {"type": "minecraft:white_ash"},
+                "probability": 0.1}]})
+        );
+        assert!(r.lossy.is_empty(), "{:?}", r.lossy);
     }
 
     #[test]
@@ -614,6 +1319,300 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_only_the_selected_resourcepack_inside_a_jar() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("upgrade-resourcepack-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("tectonic.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&jar).unwrap());
+        let entries: [(&str, &[u8]); 7] = [
+            ("pack.mcmeta", br#"{"pack":{"pack_format":15}}"#),
+            ("data/root/ignored.json", b"{}"),
+            (
+                "resourcepacks/tectonic/pack.mcmeta",
+                br#"{"pack":{"pack_format":15},"overlays":{"entries":[{"directory":"overlay.26_2","formats":[107,999]}]}}"#,
+            ),
+            (
+                "resourcepacks/tectonic/data/tectonic/worldgen/density_function/test.json",
+                br#"{"type":"minecraft:invert","argument":{"type":"minecraft:constant","argument":2}}"#,
+            ),
+            (
+                "resourcepacks/tectonic/overlay.26_2/pack.mcmeta",
+                br#"{"pack":{"pack_format":107}}"#,
+            ),
+            (
+                "resourcepacks/tectonic/overlay.26_2/data/tectonic/worldgen/density_function/test.json",
+                br#"{"type":"tectonic:config_constant","key":"min_y"}"#,
+            ),
+            ("resourcepacks/other/pack.mcmeta", br#"{"pack":{"pack_format":15}}"#),
+        ];
+        for (name, bytes) in entries {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let out = dir.join("upgraded");
+        let config = json!({"global_terrain": {"min_y": -80}});
+        upgrade_resourcepack_into_with_config(&jar, "tectonic", &out, Some(&config)).unwrap();
+        let density: Value = serde_json::from_slice(
+            &fs::read(out.join("data/tectonic/worldgen/density_function/test.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(density["type"], "minecraft:reciprocal");
+        assert!(out.join("overlay.26_2/pack.mcmeta").is_file());
+        assert!(
+            out.join("overlay.26_2/data/tectonic/worldgen/density_function/test.json")
+                .is_file()
+        );
+        let overlay_density: Value = serde_json::from_slice(
+            &fs::read(out.join("overlay.26_2/data/tectonic/worldgen/density_function/test.json"))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(overlay_density, json!(-80));
+        let metadata: Value =
+            serde_json::from_slice(&fs::read(out.join("pack.mcmeta")).unwrap()).unwrap();
+        assert_eq!(metadata["overlays"]["entries"][0]["min_format"], json!(107));
+        assert_eq!(metadata["overlays"]["entries"][0]["max_format"], json!(999));
+        assert!(!out.join("data/root/ignored.json").exists());
+        assert!(!out.join("resourcepacks/other/pack.mcmeta").exists());
+        assert!(read_resourcepack(&jar, "../tectonic").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_resourcepack_selection_rejects_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!(
+            "upgrade-resourcepack-symlink-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let mod_folder = dir.join("mod");
+        let resourcepacks = mod_folder.join("resourcepacks");
+        let outside = dir.join("outside");
+        fs::create_dir_all(&resourcepacks).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(
+            outside.join("pack.mcmeta"),
+            br#"{"pack":{"pack_format":48}}"#,
+        )
+        .unwrap();
+        symlink(&outside, resourcepacks.join("tectonic")).unwrap();
+
+        let error = read_resourcepack(&mod_folder, "tectonic").unwrap_err();
+        assert!(error.contains("symbolic links are not allowed"), "{error}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tectonic_config_density_functions_become_vanilla_data() {
+        let files = BTreeMap::from([(
+            "data/tectonic/worldgen/density_function/configured.json".to_owned(),
+            serde_json::to_vec(&json!({"type": "tectonic:config_clamp",
+                "input": {"type": "tectonic:config_noise", "noise": "tectonic:parameter/continentalness",
+                    "key": "continents", "shift_x": "minecraft:shift_x", "shift_z": "minecraft:shift_z"},
+                "min": {"type": "tectonic:config_constant", "key": "cheese_enabled"},
+                "max": {"type": "tectonic:invert", "argument":
+                    {"type": "tectonic:config_constant", "key": "min_y"}}}))
+                .unwrap(),
+        )]);
+        let config = json!({
+            "caves": {"cheese_enabled": false},
+            "global_terrain": {"min_y": -96},
+            "continents": {"continents_scale": 0.5}
+        });
+        let (out, report) = upgrade_pack_with_config(&files, Some(&config));
+        let density: Value =
+            serde_json::from_slice(&out["data/tectonic/worldgen/density_function/configured.json"])
+                .unwrap();
+        assert_eq!(
+            density,
+            json!({"type": "minecraft:clamp",
+            "input": {"type": "minecraft:noise", "noise": "minecraft:continentalness",
+                "shift_x": "minecraft:shift_x", "shift_z": "minecraft:shift_z",
+                "xz_scale": 0.5, "y_scale": 0}, "min": 0,
+            "max": {"type": "minecraft:reciprocal", "input": -96}})
+        );
+        assert!(report.unknown.is_empty(), "{:?}", report.unknown);
+    }
+
+    #[test]
+    fn reports_overlay_whose_format_range_excludes_upgrade_target() {
+        let files = BTreeMap::from([
+            (
+                "pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":48},"overlays":{"entries":[{"directory":"legacy","formats":[48,48]}]}}"#.to_vec(),
+            ),
+            (
+                "legacy/pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":48}}"#.to_vec(),
+            ),
+            (
+                "legacy/data/tectonic/worldgen/density_function/configured.json".to_owned(),
+                serde_json::to_vec(&json!({"type": "tectonic:config_constant", "key": "min_y"}))
+                    .unwrap(),
+            ),
+        ]);
+        let (out, report) = upgrade_pack_with_config(&files, None);
+        let meta: Value = serde_json::from_slice(&out["pack.mcmeta"]).unwrap();
+        assert_eq!(meta["overlays"]["entries"][0]["formats"], json!([48, 48]));
+        assert_eq!(meta["overlays"]["entries"][0]["min_format"], json!(48));
+        assert_eq!(meta["overlays"]["entries"][0]["max_format"], json!(48));
+        assert_eq!(
+            report
+                .unknown
+                .get("format overlay \"legacy\" does not include target data pack format 121"),
+            Some(&1)
+        );
+        let density: Value = serde_json::from_slice(
+            &out["legacy/data/tectonic/worldgen/density_function/configured.json"],
+        )
+        .unwrap();
+        assert_eq!(density, json!(-64));
+    }
+
+    #[test]
+    fn extracts_nested_declared_overlays_before_their_parent() {
+        let files = BTreeMap::from([
+            (
+                "pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121},"overlays":{"entries":[{"directory":"outer","formats":[121,121]},{"directory":"outer/inner","formats":[121,121]}]}}"#.to_vec(),
+            ),
+            (
+                "outer/pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121}}"#.to_vec(),
+            ),
+            (
+                "outer/inner/pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":121}}"#.to_vec(),
+            ),
+            (
+                "outer/inner/data/tectonic/worldgen/density_function/configured.json".to_owned(),
+                serde_json::to_vec(&json!({"type": "tectonic:config_constant", "key": "min_y"}))
+                    .unwrap(),
+            ),
+        ]);
+        let (out, _) = upgrade_pack(&files);
+        let density: Value = serde_json::from_slice(
+            &out["outer/inner/data/tectonic/worldgen/density_function/configured.json"],
+        )
+        .unwrap();
+        assert_eq!(density, json!(-64));
+    }
+
+    #[test]
+    fn custom_pack_noise_references_keep_their_defined_id() {
+        let files = BTreeMap::from([
+            (
+                "data/tectonic/worldgen/noise/parameter/custom.json".to_owned(),
+                br#"{"firstOctave":-2,"amplitudes":[1.0]}"#.to_vec(),
+            ),
+            (
+                "data/tectonic/worldgen/density_function/custom.json".to_owned(),
+                br#"{"type":"minecraft:shifted_noise","noise":"tectonic:parameter/custom","shift_x":0.0,"shift_y":0.0,"shift_z":0.0,"xz_scale":1.0,"y_scale":1.0}"#.to_vec(),
+            ),
+        ]);
+        let (out, report) = upgrade_pack(&files);
+        let density: Value =
+            serde_json::from_slice(&out["data/tectonic/worldgen/density_function/custom.json"])
+                .unwrap();
+        assert_eq!(density["noise"], "tectonic:parameter/custom");
+        assert!(report.unknown.is_empty(), "{:?}", report.unknown);
+
+        let files = BTreeMap::from([(
+            "data/tectonic/worldgen/density_function/custom.json".to_owned(),
+            br#"{"type":"minecraft:shifted_noise","noise":"tectonic:parameter/custom","shift_x":0.0,"shift_y":0.0,"shift_z":0.0,"xz_scale":1.0,"y_scale":1.0}"#.to_vec(),
+        )]);
+        let (out, report) = upgrade_pack(&files);
+        let density: Value =
+            serde_json::from_slice(&out["data/tectonic/worldgen/density_function/custom.json"])
+                .unwrap();
+        assert_eq!(density["noise"], "tectonic:parameter/custom");
+        assert!(report.unknown.contains_key(
+            "Tectonic parameter noise tectonic:parameter/custom is not a recognized vanilla alias"
+        ));
+    }
+
+    #[test]
+    fn tectonic_default_config_values_are_used_when_no_config_is_given() {
+        let files = BTreeMap::from([(
+            "data/tectonic/worldgen/density_function/configured.json".to_owned(),
+            serde_json::to_vec(&json!({"type": "minecraft:add",
+                "argument1": {"type": "tectonic:config_constant", "key": "underground_rivers"},
+                "argument2": {"type": "tectonic:config_noise", "noise": "tectonic:parameter/continentalness",
+                    "key": "continents", "shift_x": 0, "shift_z": 0}}))
+                .unwrap(),
+        )]);
+        let (out, report) = upgrade_pack_with_config(&files, None);
+        let density: Value =
+            serde_json::from_slice(&out["data/tectonic/worldgen/density_function/configured.json"])
+                .unwrap();
+        assert_eq!(
+            density,
+            json!({"type": "minecraft:add", "left": -1,
+            "right": {"type": "minecraft:noise", "noise": "minecraft:continentalness",
+                "shift_x": 0, "shift_z": 0, "xz_scale": 0.13, "y_scale": 0}})
+        );
+        assert!(report.unknown.is_empty(), "{:?}", report.unknown);
+    }
+
+    #[test]
+    fn unsupported_tectonic_config_key_stops_before_writing_the_pack() {
+        let files = BTreeMap::from([(
+            "data/tectonic/worldgen/density_function/configured.json".to_owned(),
+            serde_json::to_vec(&json!({"type": "tectonic:config_constant", "key": "unknown"}))
+                .unwrap(),
+        )]);
+        let out =
+            std::env::temp_dir().join(format!("upgrade-unknown-config-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out);
+        let err = upgrade_files_into(files, &out, None).unwrap_err();
+        assert!(err.contains("unsupported"), "{err}");
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn unsupported_tectonic_config_in_inactive_overlay_does_not_block_output() {
+        let files = BTreeMap::from([
+            (
+                "pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":48},"overlays":{"entries":[{"directory":"legacy","formats":[48,48]}]}}"#.to_vec(),
+            ),
+            (
+                "legacy/pack.mcmeta".to_owned(),
+                br#"{"pack":{"pack_format":48}}"#.to_vec(),
+            ),
+            (
+                "legacy/data/tectonic/worldgen/density_function/configured.json".to_owned(),
+                br#"{"type":"tectonic:config_constant","key":"unknown"}"#.to_vec(),
+            ),
+        ]);
+        let out = std::env::temp_dir().join(format!(
+            "upgrade-inactive-overlay-config-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&out);
+        let report = upgrade_files_into(files, &out, None).unwrap();
+        assert!(!report.unsupported_tectonic_config);
+        assert!(
+            report
+                .unknown
+                .contains_key("Tectonic config constant key \"unknown\" is unsupported")
+        );
+        assert!(
+            out.join("legacy/data/tectonic/worldgen/density_function/configured.json")
+                .is_file()
+        );
+        fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
     fn carvers_move_and_spell_out_their_hard_coded_shape() {
         let files = BTreeMap::from([(
             "data/x/worldgen/configured_carver/c.json".to_owned(),
@@ -628,5 +1627,40 @@ mod tests {
             json!({"type": "minecraft:canyon", "probability": 0.01,
                 "shape": {"width_smoothness": 3, "y_scale": 3.0}})
         );
+    }
+
+    #[test]
+    fn nether_forest_vegetation_becomes_a_spread_simple_block() {
+        // 1.21.1's feature tried spread_width² times at nextInt(w) - nextInt(w)
+        // (y: spread_height) on nylium; 26.3 writes crimson_forest_vegetation as
+        // a simple_block whose placed feature counts, offsets and filters.
+        let trap =
+            |n: i64| json!({"type": "minecraft:trapezoid", "min": -n, "max": n, "plateau": 0});
+        let (v, r) = up(
+            "data/x/worldgen/configured_feature/f.json",
+            json!({"type": "minecraft:nether_forest_vegetation", "config": {
+                "spread_width": 8, "spread_height": 4, "state_provider": {
+                    "type": "minecraft:weighted_state_provider", "entries": [
+                        {"data": {"Name": "minecraft:crimson_roots"}, "weight": 87}]}}}),
+        );
+        let tag = |offset: Option<[i64; 3]>, tag: &str| {
+            let mut p = json!({"type": "minecraft:matching_block_tag", "tag": tag});
+            if let Some(o) = offset {
+                p["offset"] = json!(o);
+            }
+            json!({"type": "minecraft:block_predicate_filter", "predicate": p})
+        };
+        assert_eq!(
+            v,
+            json!({"type": "minecraft:simple_random_selector", "features": [{
+                "feature": {"type": "minecraft:simple_block", "to_place": {
+                    "type": "minecraft:weighted", "entries": [
+                        {"data": "minecraft:crimson_roots", "weight": 87}]}},
+                "placement": [tag(Some([0, -1, 0]), "minecraft:nylium"),
+                    {"type": "minecraft:count", "count": 64},
+                    {"type": "minecraft:offset", "x": trap(7), "y": trap(3), "z": trap(7)},
+                    tag(None, "minecraft:air")]}]})
+        );
+        assert!(r.unknown.is_empty(), "{:?}", r.unknown);
     }
 }

@@ -8,7 +8,10 @@ use serde_json::{Map, Value, json};
 use std::path::Path;
 
 /// What an agent reads before its first call.
-const INSTRUCTIONS: &str = "Run and moderate a Horizon (Minecraft Java Edition 26.3) server. Start with status and players. Moderation tools (kick, ban, pardon, ban_ip, op, whitelist...) run vanilla's console commands and answer `changed` and the console's lines; events and logs read what happened since a number they return. Destructive tools that can't be undone need confirm: true.";
+const INSTRUCTIONS: &str = concat!(
+    "Run and moderate a Horizon (Minecraft: Java Edition) server. Start with status and players. Moderation tools (kick, ban, pardon, ban_ip, op, whitelist...) run vanilla's console commands and answer `changed` and the console's lines; events and logs read what happened since a number they return. Destructive and privilege-granting tools (run_command, kick, ban, ban_ip, op, deop, delete_backup, restore, restart, stop) need confirm: true, once the server owner agreed. ",
+    horizon_mcp::untrusted_rule!()
+);
 
 /// The revisions this server advertises: `horizon_mcp` serves them (`2026-07-28` stateless,
 /// `2025-06-18` for the clients that still open with `initialize`).
@@ -38,14 +41,17 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "players",
-        what: "Who is online (address, ping, op level), the operators, the whitelist and the bans",
+        what: "Who is online (address, ping, position, op level), the operators, the whitelist and the bans",
         args: &[],
         destructive: false,
     },
     Tool {
         name: "run_command",
         what: "Run a console command (as vanilla's server console) and return what it logged",
-        args: &[("command", "string", "One command, without the slash", true)],
+        args: &[
+            ("command", "string", "One command, without the slash", true),
+            CONFIRM,
+        ],
         destructive: true,
     },
     Tool {
@@ -81,13 +87,13 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "kick",
         what: "Kick an online player",
-        args: &[NAME, REASON],
+        args: &[NAME, REASON, CONFIRM],
         destructive: true,
     },
     Tool {
         name: "ban",
         what: "Ban a player (kicked if online)",
-        args: &[NAME, REASON],
+        args: &[NAME, REASON, CONFIRM],
         destructive: true,
     },
     Tool {
@@ -103,6 +109,7 @@ const TOOLS: &[Tool] = &[
             ("ip", "string", "An IPv4 or IPv6 address", false),
             ("name", "string", "Or an online player's name", false),
             REASON,
+            CONFIRM,
         ],
         destructive: true,
     },
@@ -115,13 +122,13 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "op",
         what: "Make a player an operator",
-        args: &[NAME],
-        destructive: false,
+        args: &[NAME, CONFIRM],
+        destructive: true,
     },
     Tool {
         name: "deop",
         what: "Make a player no longer an operator",
-        args: &[NAME],
+        args: &[NAME, CONFIRM],
         destructive: true,
     },
     Tool {
@@ -161,13 +168,19 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "restore",
-        what: "Restart the server with a backup's world (the current one is kept in backups/)",
+        what: "Restart the server with a backup's world, or with one dimension of it (what it replaces is kept in the backups folder)",
         args: &[
             (
                 "name",
                 "string",
                 "The backup: file name, unique prefix or label",
                 true,
+            ),
+            (
+                "dimension",
+                "string",
+                "Bring back only this dimension, like minecraft:the_nether; the rest of the world stays",
+                false,
             ),
             CONFIRM,
         ],
@@ -194,7 +207,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "restart",
         what: "Restart the game (players are disconnected for a moment)",
-        args: &[],
+        args: &[CONFIRM],
         destructive: true,
     },
     Tool {
@@ -251,11 +264,14 @@ fn request(name: &str, args: &Value) -> Result<(&'static str, String, Option<Val
     Ok(match name {
         "status" => ("GET", "/api/v1/status".into(), None),
         "players" => ("GET", "/api/v1/players".into(), None),
-        "run_command" => (
-            "POST",
-            "/api/v1/command".into(),
-            Some(json!({ "line": need("command")? })),
-        ),
+        "run_command" => {
+            confirmed()?;
+            (
+                "POST",
+                "/api/v1/command".into(),
+                Some(json!({ "line": need("command")? })),
+            )
+        }
         "logs" => ("GET", format!("/api/v1/logs?since={since}"), None),
         "events" => {
             let types = text("types").unwrap_or_default();
@@ -268,25 +284,39 @@ fn request(name: &str, args: &Value) -> Result<(&'static str, String, Option<Val
                 None,
             )
         }
-        "kick" | "ban" => (
-            "POST",
-            format!("/api/v1/players/{name}"),
-            Some(some(
-                json!({ "name": need("name")?, "reason": args["reason"] }),
-            )),
-        ),
-        "pardon" | "op" | "deop" => (
+        "kick" | "ban" => {
+            confirmed()?;
+            (
+                "POST",
+                format!("/api/v1/players/{name}"),
+                Some(some(
+                    json!({ "name": need("name")?, "reason": args["reason"] }),
+                )),
+            )
+        }
+        "pardon" => (
             "POST",
             format!("/api/v1/players/{name}"),
             Some(json!({ "name": need("name")? })),
         ),
-        "ban_ip" => (
-            "POST",
-            "/api/v1/players/ban-ip".into(),
-            Some(some(
-                json!({ "ip": args["ip"], "name": args["name"], "reason": args["reason"] }),
-            )),
-        ),
+        "op" | "deop" => {
+            confirmed()?;
+            (
+                "POST",
+                format!("/api/v1/players/{name}"),
+                Some(json!({ "name": need("name")? })),
+            )
+        }
+        "ban_ip" => {
+            confirmed()?;
+            (
+                "POST",
+                "/api/v1/players/ban-ip".into(),
+                Some(some(
+                    json!({ "ip": args["ip"], "name": args["name"], "reason": args["reason"] }),
+                )),
+            )
+        }
         "pardon_ip" => (
             "POST",
             "/api/v1/players/pardon-ip".into(),
@@ -336,7 +366,9 @@ fn request(name: &str, args: &Value) -> Result<(&'static str, String, Option<Val
             (
                 "POST",
                 "/api/v1/restore".into(),
-                Some(json!({ "name": need("name")? })),
+                Some(some(
+                    json!({ "name": need("name")?, "dimension": args["dimension"] }),
+                )),
             )
         }
         "get_config" => ("GET", "/api/v1/config".into(), None),
@@ -345,7 +377,10 @@ fn request(name: &str, args: &Value) -> Result<(&'static str, String, Option<Val
             "/api/v1/config".into(),
             Some(json!({ "changes": args["changes"] })),
         ),
-        "restart" => ("POST", "/api/v1/restart".into(), None),
+        "restart" => {
+            confirmed()?;
+            ("POST", "/api/v1/restart".into(), None)
+        }
         "stop" => {
             confirmed()?;
             ("POST", "/api/v1/stop".into(), None)
@@ -359,9 +394,12 @@ fn call(dir: &Path, name: &str, args: &Value) -> (Value, bool) {
     if name == "start" {
         // `start` prints as it waits: its output goes in the result, not on the protocol's stdout.
         let started = std::env::current_exe().and_then(|exe| {
-            std::process::Command::new(exe)
-                .arg("--dir")
-                .arg(dir)
+            let mut command = std::process::Command::new(exe);
+            command.arg("--dir").arg(dir);
+            if let Some(path) = crate::backup::path_override() {
+                command.arg("--backups-path").arg(path);
+            }
+            command
                 .arg("start")
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -394,6 +432,12 @@ fn call(dir: &Path, name: &str, args: &Value) -> (Value, bool) {
 fn handle(dir: &Path, method: &str, params: &Value) -> Result<Value, (i64, String)> {
     match method {
         "tools/list" => Ok(json!({ "tools": tools() })),
+        // No AI turned on during the session: nothing more runs (the same hard gate as
+        // horizon-ctl mcp and the launcher's mcp; the switch is the server folder's
+        // horizon-extras.txt, which the headless game reads from its working directory).
+        "tools/call" if horizon_platform::no_ai::is_on(dir) => {
+            Err((-32000, horizon_platform::no_ai::REFUSAL.to_string()))
+        }
         "tools/call" => {
             let name = params
                 .get("name")
@@ -405,13 +449,24 @@ fn handle(dir: &Path, method: &str, params: &Value) -> Result<Value, (i64, Strin
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             let (result, error) = call(dir, name, &args);
             let text = serde_json::to_string_pretty(&result).unwrap_or_default();
-            Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": error }))
+            let mut reply =
+                json!({ "content": [{ "type": "text", "text": text }], "isError": error });
+            if UNTRUSTED.contains(&name) {
+                horizon_mcp::mark_untrusted(&mut reply);
+            }
+            Ok(reply)
         }
         _ => Err((-32601, format!("Method not found: {method}"))),
     }
 }
 
+/// Tools whose result holds text other people wrote: chat, names, the MOTD, log lines.
+const UNTRUSTED: &[&str] = &["logs", "events", "players", "run_command", "get_config"];
+
 pub fn serve(dir: &Path) -> Result<(), String> {
+    // Refuse to start while No AI is on, as horizon-ctl mcp does; a session already
+    // running refuses each call in `handle` above.
+    horizon_platform::no_ai::check(dir).map_err(str::to_string)?;
     server().serve(|method, params| handle(dir, method, params))
 }
 
@@ -419,6 +474,105 @@ pub fn serve(dir: &Path) -> Result<(), String> {
 mod tests {
 
     use super::*;
+
+    const MCP_GOLDENS: &str = include_str!("../testdata/mcp-contract.json");
+
+    fn protocol_line(method: &str, params: Value) -> String {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string()
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn protocol_and_tool_contracts_match_goldens() {
+        let golden: Value = serde_json::from_str(MCP_GOLDENS).unwrap();
+        let dir = Path::new("mcp-golden-no-server");
+        let mut app = |method: &str, params: &Value| handle(dir, method, params);
+        let initialize = server()
+            .handle_line(
+                &protocol_line("initialize", json!({ "protocolVersion": "2025-06-18" })),
+                &mut app,
+            )
+            .unwrap();
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            horizon_mcp::VERSION_KEY.to_owned(),
+            json!(horizon_mcp::MODERN),
+        );
+        meta.insert(horizon_mcp::CLIENT_CAPABILITIES_KEY.to_owned(), json!({}));
+        let tools_list = server()
+            .handle_line(
+                &protocol_line("tools/list", json!({ "_meta": Value::Object(meta) })),
+                &mut app,
+            )
+            .unwrap();
+        let calls = [
+            ("status", json!({})),
+            ("stop", json!({})),
+            ("restore", json!({ "name": "backup", "confirm": false })),
+            (
+                "delete_backup",
+                json!({ "name": "bad&name", "confirm": true }),
+            ),
+            ("events", json!({ "types": "chat&since=0" })),
+            ("whitelist", json!({ "action": "clear" })),
+        ];
+        let replies: Vec<Value> = calls
+            .iter()
+            .map(|(name, args)| {
+                let reply = handle(
+                    dir,
+                    "tools/call",
+                    &json!({ "name": name, "arguments": args }),
+                )
+                .unwrap();
+                json!({
+                    "name": name,
+                    "arguments": args,
+                    "isError": reply["isError"],
+                    "text": reply["content"][0]["text"],
+                })
+            })
+            .collect();
+        let unknown_tool = handle(dir, "tools/call", &json!({ "name": "nope" })).unwrap_err();
+        let unknown_method = handle(dir, "ping", &json!({})).unwrap_err();
+        let tool_contracts: Vec<Value> = tools_list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| {
+                let properties = tool["inputSchema"]["properties"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(name, property)| (name.clone(), property["type"].clone()))
+                    .collect::<Map<String, Value>>();
+                json!({
+                    "name": tool["name"],
+                    "description": tool["description"],
+                    "properties": properties,
+                    "required": tool["inputSchema"]["required"],
+                    "annotations": tool["annotations"],
+                })
+            })
+            .collect();
+        let actual = json!({
+            "initialize": initialize["result"],
+            "tools_list": {
+                "resultType": tools_list["result"]["resultType"],
+                "tool_count": tool_contracts.len(),
+                "tools": tool_contracts,
+            },
+            "calls": replies,
+            "unknown_tool": { "code": unknown_tool.0, "message": unknown_tool.1 },
+            "unknown_method": { "code": unknown_method.0, "message": unknown_method.1 },
+        });
+        let _ = std::fs::remove_dir_all(dir);
+        if golden.is_null() {
+            println!("{}", serde_json::to_string_pretty(&actual).unwrap());
+            return;
+        }
+        assert_eq!(actual, golden);
+    }
 
     #[test]
     fn every_tool_has_a_schema_and_a_call() {
@@ -448,11 +602,14 @@ mod tests {
 
     #[test]
     fn calls_map_onto_the_api() {
-        let (method, path, body) =
-            request("ban", &json!({ "name": "Lou0", "reason": "cheating" })).unwrap();
+        let (method, path, body) = request(
+            "ban",
+            &json!({ "name": "Lou0", "reason": "cheating", "confirm": true }),
+        )
+        .unwrap();
         assert_eq!((method, path.as_str()), ("POST", "/api/v1/players/ban"));
         assert_eq!(body, Some(json!({ "name": "Lou0", "reason": "cheating" })));
-        let (_, _, body) = request("kick", &json!({ "name": "Kim0" })).unwrap();
+        let (_, _, body) = request("kick", &json!({ "name": "Kim0", "confirm": true })).unwrap();
         assert_eq!(body, Some(json!({ "name": "Kim0" })));
         let (_, path, _) =
             request("whitelist", &json!({ "action": "remove", "name": "Kim0" })).unwrap();
@@ -460,15 +617,107 @@ mod tests {
         let (_, path, _) =
             request("events", &json!({ "since": 41, "types": "chat,death" })).unwrap();
         assert_eq!(path, "/api/v1/events?since=41&types=chat,death");
-        // What can't be undone needs confirm: true; nothing reaches the query unchecked.
+        // What can't be undone, sends someone away, runs as the console or grants op
+        // needs confirm: true; nothing reaches the query unchecked.
+        for (tool, args) in [
+            ("run_command", json!({ "command": "op Eve" })),
+            (
+                "run_command",
+                json!({ "command": "list", "confirm": false }),
+            ),
+            ("kick", json!({ "name": "Kim0" })),
+            ("ban", json!({ "name": "Kim0" })),
+            ("ban_ip", json!({ "ip": "203.0.113.7" })),
+            ("op", json!({ "name": "Eve" })),
+            ("op", json!({ "name": "Eve", "confirm": false })),
+            ("deop", json!({ "name": "Kim0" })),
+            ("restart", json!({})),
+        ] {
+            assert!(request(tool, &args).is_err(), "{tool} {args}");
+        }
         assert!(request("stop", &json!({})).is_err());
         assert!(request("restore", &json!({ "name": "x", "confirm": false })).is_err());
         assert!(request("delete_backup", &json!({ "name": "a&b", "confirm": true })).is_err());
+        // And its confirm itself, with a name that would otherwise pass:
+        assert!(request("delete_backup", &json!({ "name": "good_name" })).is_err());
+        assert!(
+            request(
+                "delete_backup",
+                &json!({ "name": "good_name", "confirm": false })
+            )
+            .is_err()
+        );
         assert!(request("events", &json!({ "types": "chat&since=0" })).is_err());
         assert!(request("whitelist", &json!({ "action": "clear" })).is_err());
     }
 
     #[test]
+    fn every_destructive_tool_requires_confirm_in_its_schema() {
+        // The rule the instructions state: destructiveHint ⇒ confirm: true required,
+        // so no console, moderation or privilege tool runs on the label alone.
+        for t in TOOLS.iter().filter(|t| t.destructive) {
+            assert!(
+                t.args.iter().any(|a| a.0 == "confirm" && a.3),
+                "{} is destructive but its schema has no required confirm",
+                t.name
+            );
+        }
+        let op = TOOLS.iter().find(|t| t.name == "op").unwrap();
+        assert!(op.destructive, "granting op is privilege escalation");
+    }
+
+    // Daily: the checker traces handle -> call -> Command (`start`), even though the
+    // No-AI refusal returns before any of it runs (tools/ci/check_process_tests.py).
+    #[test]
+    #[ignore = "daily"]
+    fn no_ai_refuses_every_tool_call() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-server-mcp-noai-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        horizon_platform::no_ai::set(&dir, true).unwrap();
+        // Refuses to start, as horizon-ctl mcp does.
+        assert_eq!(
+            serve(&dir),
+            Err(horizon_platform::no_ai::REFUSAL.to_string())
+        );
+        // A session already running answers each call with the refusal, read tools too.
+        for name in ["status", "run_command", "op"] {
+            let err = handle(
+                &dir,
+                "tools/call",
+                &json!({ "name": name, "arguments": { "name": "Eve", "command": "op Eve", "confirm": true } }),
+            )
+            .unwrap_err();
+            assert_eq!(err.0, -32000, "{name}");
+            assert_eq!(err.1, horizon_platform::no_ai::REFUSAL, "{name}");
+        }
+        horizon_platform::no_ai::set(&dir, false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn results_with_chat_and_log_text_are_labelled_untrusted() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-server-mcp-mark-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let call = |name: &str| {
+            handle(
+                &dir,
+                "tools/call",
+                &json!({ "name": name, "arguments": {} }),
+            )
+            .unwrap()
+        };
+        let logs = call("logs");
+        assert_eq!(logs["content"][1]["text"], horizon_mcp::UNTRUSTED_NOTICE);
+        assert_eq!(call("status")["content"].as_array().unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn the_protocol_answers_without_a_server() {
         let dir = std::env::temp_dir().join(format!("horizon-server-mcp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
