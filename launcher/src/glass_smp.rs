@@ -198,7 +198,6 @@ fn preview_online() -> Option<u64> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JoinAction {
     Join,
-    SignIn,
     NeedsPrepare,
     OfflineDeveloper,
     Busy,
@@ -206,7 +205,7 @@ pub(crate) enum JoinAction {
 
 impl JoinAction {
     pub(crate) fn interactive(self) -> bool {
-        matches!(self, Self::Join | Self::SignIn)
+        matches!(self, Self::Join)
     }
 }
 
@@ -233,13 +232,12 @@ pub(crate) struct SmpActionState {
     pub(crate) active_work: bool,
     pub(crate) preview_owner: bool,
     pub(crate) developer_offline: bool,
-    pub(crate) owner: Option<bool>,
     pub(crate) can_join_selected: bool,
     pub(crate) needs_prepare: bool,
 }
 
-/// Resolves the top-bar SMP action from launcher state. Busy states take precedence over `SignIn`
-/// and preview mode; offline developer sessions always disable joining because
+/// Resolves the top-bar SMP action from launcher state. Busy states take precedence over preview
+/// mode; offline developer sessions always disable joining because
 /// `developer_offline::validate` rejects `--server`.
 pub(crate) fn resolve_smp_action(state: SmpActionState) -> JoinAction {
     if state.active_work {
@@ -250,9 +248,6 @@ pub(crate) fn resolve_smp_action(state: SmpActionState) -> JoinAction {
     }
     if state.developer_offline {
         return JoinAction::OfflineDeveloper;
-    }
-    if state.owner == Some(false) {
-        return JoinAction::SignIn;
     }
     if state.can_join_selected {
         return JoinAction::Join;
@@ -303,7 +298,6 @@ impl Launcher {
             active_work,
             preview_owner: preview_owner(),
             developer_offline: horizon_launcher::developer_offline::selected(),
-            owner: self.owner,
             can_join_selected: self.can_join_selected(),
             needs_prepare,
         })
@@ -321,7 +315,6 @@ impl Launcher {
                     &[("address", addr)],
                 ),
             },
-            JoinAction::SignIn => tr("Sign in to join").to_owned(),
             JoinAction::NeedsPrepare => {
                 tr("This version needs to be prepared before it can play.").to_owned()
             }
@@ -351,13 +344,6 @@ impl Launcher {
                         cx.notify();
                     }))
             }
-            JoinAction::SignIn => el
-                .cursor_pointer()
-                .tooltip(ui::tip(tip))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.sign_in_to_play();
-                    cx.notify();
-                })),
             JoinAction::NeedsPrepare | JoinAction::OfflineDeveloper | JoinAction::Busy => {
                 el.opacity(0.4).cursor_default().tooltip(ui::tip(tip))
             }
@@ -369,8 +355,7 @@ impl Launcher {
     pub(crate) fn glass_smp_topbar_pill(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let addr = self.official_smp_address()?.to_owned();
         let players = self.official_smp_players();
-        let signed_out = self.accounts.selected().is_none();
-        let layout = SmpPillLayout::for_window(self.window_width, signed_out);
+        let layout = SmpPillLayout::for_window(self.window_width, true);
         let action = self.official_smp_action();
         let interactive = action.interactive();
         let t = self.theme;
@@ -684,7 +669,6 @@ mod tests {
             active_work: false,
             preview_owner: false,
             developer_offline: true,
-            owner: Some(false),
             can_join_selected: true,
             needs_prepare: false,
         });
@@ -696,7 +680,6 @@ mod tests {
             active_work: false,
             preview_owner: false,
             developer_offline: true,
-            owner: Some(true),
             can_join_selected: true,
             needs_prepare: false,
         });
@@ -716,16 +699,15 @@ mod tests {
         assert_eq!(action, JoinAction::Busy);
         assert!(!action.interactive());
 
-        // When idle and signed out, SignIn is offered.
-        let idle_signed_out = resolve_smp_action(SmpActionState {
+        // When idle but not prepared, the action remains disabled; there is no Microsoft sign-in gate.
+        let idle_unprepared = resolve_smp_action(SmpActionState {
             active_work: false,
             preview_owner: false,
             developer_offline: false,
-            owner: Some(false),
             can_join_selected: false,
             needs_prepare: false,
         });
-        assert_eq!(idle_signed_out, JoinAction::SignIn);
-        assert!(idle_signed_out.interactive());
+        assert_eq!(idle_unprepared, JoinAction::Busy);
+        assert!(!idle_unprepared.interactive());
     }
 }

@@ -53,7 +53,7 @@ impl Launcher {
         // Direct-launch button for Official Horizon SMP (hidden when official_server is empty).
         let has_build_log = self.native_log.available;
         let has_sponsor = !self.links.sponsor.is_empty();
-        let signed_out = false;
+        let signed_out = true;
         let smp = self.official_smp_address().map(|addr| {
             let addr = addr.to_owned();
             let players = self.official_smp_players();
